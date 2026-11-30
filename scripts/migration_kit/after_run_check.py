@@ -27,7 +27,7 @@ A receiver passes only if all of these hold:
                 as the harness's read-only allowance, H1b). Anything else FAILS. A tool this check does not inspect
                 (Agent, Monitor, Skill, MCP, ...) makes the result INCONCLUSIVE.
   D payload     (with --packet; skipped and recorded when the packet's mode for this receiver is track-skills) each
-                write, write-upstream or verify item's file has the digest the packet records for it, in the working
+                write, write-upstream, write-delivered or verify item's file has the recorded digest, in the working
                 tree and in HEAD; a delete item is no longer a file in the working tree (HEAD is not checked); hold
                 (merge) items are listed separately (their bytes are the receiver's); other items are not examined
   E tree        every path changed since the pre-launch HEAD (committed or not, plus untracked, not-ignored) is in the
@@ -67,6 +67,8 @@ import result_binding as RBND  # noqa: E402  (R2: run log, binding, the receipt 
 import item_meaning as IM  # noqa: E402  (R3: each item is judged by its meaning row)
 import place_file as PF  # noqa: E402  (E2i15: the one no-follow working-tree reader, the placer's own walk)
 import release_target as R  # noqa: E402  (the framework root a work root must not overlap)
+import receiver_adaptations as RA  # noqa: E402
+import lost_line_review as LLR  # noqa: E402
 STEP = "after_run_check"
 NOT_FINISHED = {"state": "started, not finished", "verdict": "INCONCLUSIVE"}
 _s = importlib.util.spec_from_file_location("watch_settings_rules", HERE / "watch_settings_rules.py")
@@ -381,8 +383,27 @@ def policy_approvals(aget, records=None):
         if isinstance(entries, dict) else set()
 
 
+def release_placed_producers(root, recv):
+    """I158 (F-G22-10, FWK-R031): the paths this receiver's packet placed with release bytes (a write item with a
+    release digest, not receiver-authored bytes) that hold exactly those bytes in the working tree and at HEAD. Only
+    these may stand in a run's selection witness as producers its baseline did not have."""
+    out = set()
+    for i in (recv or {}).get("items") or []:
+        if (i.get("op") not in ("write", "write-upstream", "write-delivered") or i.get("receiver_authored")
+                or not isinstance(i.get("sha256"), str) or not isinstance(i.get("path"), str)):
+            continue
+        try:
+            blob = CI.git_blob_at(root, "HEAD", i["path"])
+            kind, wt = PF.read_entry(root, i["path"])
+        except (CI.InspectionFailed, PF.Refused, OSError, ValueError):
+            continue
+        if blob is not None and kind == "file" and sha(blob) == i["sha256"] and sha(wt) == i["sha256"]:
+            out.add(i["path"])
+    return out
+
+
 def suite_regressions(transcript, suite_cmd, baseline_record, aget, head, slot_sha256=None, *, report=None,
-                      token=None):
+                      token=None, release_producers=()):
     """F (plan G3.6 row 12, B1; batch 8, 2026-09-29): failing test ids in the session's LAST run of the declared suite
     command that the baseline record does not list. The ids are pytest's own node ids from the kit's report of the
     session's suite runs (`report`, `token`; B185 finding 1, C2a7), for the one invocation that run's output in the
@@ -427,7 +448,8 @@ def suite_regressions(transcript, suite_cmd, baseline_record, aget, head, slot_s
     # C2a11 (B194 finding 6): a narrowed run counts only when its selection equals the baseline's standing policy
     policy = rec.get("selection") if isinstance(rec.get("selection"), dict) else {}
     ids, unknown, _ = RBND.report_failures(report, token, text, policy=policy,   # B185 finding 1: the kit's report
-                                           approved=policy_approvals(aget))     # weekly-train:R17
+                                           approved=policy_approvals(aget),     # weekly-train:R17
+                                           release_producers=release_producers)   # I158 (F-G22-10)
     if unknown:
         return [], f"the last suite run's failing ids are not all known: {unknown}"
     if is_error and not ids:   # C2a10 (B192 finding 2): an error-marked result whose run names no failing test
@@ -651,7 +673,8 @@ def check(a):
     recv = {}
     if a.packet:
         try:
-            packet = json.loads(Path(a.packet).read_text())
+            packet_bytes = Path(a.packet).read_bytes()
+            packet = json.loads(packet_bytes)
             recv = next(r for r in packet["receivers"] if r["aget"] == a.aget)
             items = recv["items"]
         except (OSError, ValueError, StopIteration, KeyError):
@@ -670,12 +693,19 @@ def check(a):
             except IM.UnknownClassification as e:
                 out["inconclusive"].append(f"D: {e}")
                 continue
+            if rule == "adaptation":
+                judge_adaptation(root, i, out)
+                continue
+            if rule == "inconclusive" and i["op"].startswith("adaptation-"):
+                out["inconclusive"].append(f"D: {i['path']}: adaptation held ({i['why']})")
+                continue
             if CI.non_reading(now):    # C2a10 (FWK-OVSR6's C2a10 pre-read 8): not judged; C2a12 (B195 #4): kind-only too
                 out["inconclusive"].append(f"D: {i['path']}: the working tree could not be read ({now[:100]})")
                 continue
             if rule in ("pre", "authored_ids"):
-                judge_kept_or_merged(root, i, rule, now, out)
-            elif rule == "release":  # write, write-upstream, verify (a repair packet's already-correct file)
+                judge_kept_or_merged(root, i, rule, now, out, loss_context={
+                    "aget": a.aget, "attempt": recv.get("attempt"), "packet_sha256": sha(packet_bytes)})
+            elif rule == "release":  # write, write-upstream, write-delivered, verify (already-correct repair file)
                 if now != i["sha256"]:
                     out["D"].append(f"{i['path']}: working tree {now[:8]}, release bytes {i['sha256'][:8]}")
                 try:                                     # B183 finding 1: a failed read is not "not in HEAD"
@@ -821,7 +851,8 @@ def check(a):
         new, why = suite_regressions(a.transcript, a.suite_cmd, getattr(a, "baseline_record", None), a.aget, base,
                                      getattr(a, "baseline_slot_sha256", None),
                                      report=getattr(a, "suite_report", None),
-                                     token=getattr(a, "suite_report_token", None))
+                                     token=getattr(a, "suite_report_token", None),
+                                     release_producers=release_placed_producers(a.root, recv))
         if why:
             out["inconclusive"].append(f"F: {why}")
         confirm = getattr(a, "confirm_dir", None)
@@ -869,6 +900,12 @@ def check(a):
             out["inconclusive"].append(f"LINKS after the run: {link} is a symbolic link that leads outside the run "
                                        f"folder {os.path.realpath(copy_run)} (to {os.path.realpath(link)}); what "
                                        "ran through it is not judged")
+    if "lost_member_lines" in out:
+        # Loss-only entries have exact producer references. Everything else remains a blocker,
+        # including release adoption, other payload failures, and every non-D bucket.
+        loss_indices = {r["D_index"] for r in out.get("D_loss_review", [])
+                        if 0 <= r["D_index"] < len(out["D"]) and out["D"][r["D_index"]] == r["message"]}
+        out["D_non_loss"] = [v for k, v in enumerate(out["D"]) if k not in loss_indices]
     failed = out["A"] or out["B"] or out["C"] or out["D"] or out["E"] or out["F"] or out["G"]
     out["verdict"] = "FAIL" if failed else ("INCONCLUSIVE" if out["inconclusive"] else "PASS")
     return out
@@ -1004,17 +1041,62 @@ def check_g(a, root, calls, base, snap=None):
     return found
 
 
-def judge_kept_or_merged(root, i, rule, now, out):
+def judge_adaptation(root, item, out):
+    """Both working bytes and the regular blob at HEAD must equal the recomputed sealed post-image (or no-op)."""
+    try:
+        want = RA.expected(item)
+        kind, working = PF.read_entry(root, item["path"])
+        head = CI.git_blob_at(root, "HEAD", item["path"], with_mode=True)
+        for where, data in (("working tree", working if kind == "file" else None),
+                            ("HEAD", head[0] if head else None)):
+            if (where == "working tree" and kind not in ("file", "absent")) or data != want:
+                out["D"].append(f"{item['path']}: {where} differs from exact adaptation post-image / no-op")
+        if want is not None:
+            current = RA.classify(root, item["adaptation_rule"])
+            mode = item["adaptation_mode"]
+            if current["mode"] != mode or head is None or head[1] != (0o755 if mode & 0o100 else 0o644):
+                out["D"].append(f"{item['path']}: adaptation file mode changed")
+    except (KeyError, ValueError, OSError, PF.Refused, CI.InspectionFailed) as exc:
+        out["inconclusive"].append(f"D: {item['path']}: adaptation evidence unreadable ({exc})")
+
+
+def judge_kept_or_merged(root, i, rule, now, out, loss_context=None):
     """R3 after-run judgement for a KEEP or MERGE item. "pre": the file is unchanged from the item's `pre`, in the
     working tree and at HEAD (a kept file must not take the release bytes). "authored_ids": every authored line's
-    identity (sha256 of the stripped line) survives in the working tree and at HEAD (M4: by identity, not by count);
-    the merge itself is listed for review."""
+    identity (sha256 of the stripped line) survives in the working tree and at HEAD (M4: by identity, not by count),
+    unless all its recorded occurrences were superseded by the release. Every release-added line identity must
+    also be present in both copies. A `hold` item (merged in this session) unchanged from `pre` in either copy is
+    not adopted, unless `pre` already held every release-added line; a repair packet's `merged` item (merged in
+    phase 1, its bytes standing) is not held to that. The merge is listed for review."""
+    release_required = set()
+    unchanged = False
+    # F-G22-13 (FWK-R030, I152): the release's bytes equal the previous release's (the packet's staged three-way base),
+    # so there is nothing to adopt and the member's own file, unchanged, is the correct merge. Without this every such
+    # MERGE read FAIL when left unchanged and INCONCLUSIVE when changed. Own-line survival is still judged below
+    nothing = (rule == "authored_ids" and isinstance(i.get("base_sha256"), str) and len(i["base_sha256"]) == 64
+               and i.get("base_sha256") == i.get("sha256"))
+    if nothing:
+        out["merged"].append(f"{i['path']}: the release equals the previous release; nothing to adopt")
+    if rule == "authored_ids" and not nothing:
+        unchanged = i.get("op") == "hold" and now == i.get("pre") and not i.get("release_in_pre")
+        if "release_ids" not in i:
+            reason = i.get("release_ids_unavailable", "packet predates release adoption metadata")
+            out["inconclusive"].append(f"D: {i['path']}: a merge with no recorded release-line identities ({reason})")
+        else:
+            release_required = set(i["release_ids"])
+            if not release_required and not unchanged:
+                out["inconclusive"].append(f"D: {i['path']}: adoption cannot be judged by lines for this file")
     try:                                                 # B183 finding 1: a failed read is not "absent"
         blob = CI.git_blob_at(root, "HEAD", i["path"])
     except CI.InspectionFailed as e:
         out["inconclusive"].append(f"D: {e}")
         return
     at_head = sha(blob) if blob is not None else "absent"
+    if rule == "authored_ids" and i.get("op") == "hold" and not i.get("release_in_pre") and not nothing:
+        for where, got in (("working tree", now), ("HEAD", at_head)):   # review A3 high 2: both copies
+            if got == i.get("pre"):
+                out["D"].append(f"{i['path']}: merged, but the {where} is unchanged from pre — "
+                                "the release was not adopted")
     if rule == "pre":
         for where, got in (("working tree", now), ("HEAD", at_head)):
             if got != i.get("pre"):
@@ -1022,22 +1104,53 @@ def judge_kept_or_merged(root, i, rule, now, out):
                                 f"{str(i.get('pre'))[:8]}")
         return
     want = i.get("authored_ids") or []
+    superseded = set(i.get("superseded_occurrences", []))
+    required = {identity for idx, identity in enumerate(want) if idx not in superseded}
+    exempt = set(want) - required
+    missing_exempt = set()
     try:        # E2i15 (FWK-OVSR6's E2i14 pre-read 3, reproduced): a merge is a regular file, read with no link followed
         kind, wt = PF.read_entry(root, i["path"])
     except (PF.Refused, OSError, ValueError) as e:   # C2a10: a ValueError/UnicodeError is a non-reading, not a crash
         kind, wt = "unreachable", str(e)
     if kind not in ("file", "absent"):
         out["D"].append(f"{i['path']}: merged, but the working tree holds a {kind}, not a regular file")
-    for where, data in (("working tree", wt if kind == "file" else b""),
-                        ("HEAD", blob if blob is not None else b"")):
+    loss_active = i.get("loss_review_required") or "loss_review" in i
+    if loss_active:
+        # Independent of authored_ids, historical attribution and every supersession heuristic.
+        LLR.judge(root, i, blob, kind, wt, out, git_out(root, "rev-parse", "HEAD").strip(), loss_context)
+    for where, data in (("working tree", wt if kind == "file" else None), ("HEAD", blob)):
         have = {hashlib.sha256(ln.strip().encode()).hexdigest()
-                for ln in data.decode("utf-8", "replace").splitlines() if ln.strip()}
-        lost = [x for x in want if x not in have]
+                for ln in (data or b"").decode("utf-8", "replace").splitlines() if ln.strip()}
+        have_release = have
+        if i.get("release_ids_form") == IM.JSON_COMMA_FORM:   # F-G22-20: the form prepare_launch recorded them in
+            have_release = {hashlib.sha256(ln.strip().removesuffix(",").rstrip().encode()).hexdigest()
+                            for ln in (data or b"").decode("utf-8", "replace").splitlines()
+                            if ln.strip().removesuffix(",").rstrip()}
+        missing_release = release_required - have_release  # By identity, not occurrence count, as for authored lines
+        if missing_release:
+            out["D"].append(f"{i['path']}: merged, but {len(missing_release)} release line(s) are missing from the "
+                            f"{where} — the release was not adopted")
+        if loss_active:
+            continue  # the complete byte-line inventory replaces legacy own-line loss/waiver diagnostics only
+        if want and data is None:
+            if where != "working tree" or kind == "absent":
+                out["D"].append(f"{i['path']}: merged, but the file is absent from the {where}")
+            missing_exempt.update(exempt)
+            continue
+        if want and data is not None and not have:
+            out["D"].append(f"{i['path']}: merged, but the file is empty in the {where}")
+            missing_exempt.update(exempt)
+            continue
+        lost = [x for x in want if x not in have and x not in exempt]
+        missing_exempt.update(exempt - have)
         if lost:
             out["D"].append(f"{i['path']}: merged, but {len(lost)} of your own line(s) are gone from the {where}")
-    if not want:
+    if not want and not loss_active:
         out["inconclusive"].append(f"D: {i['path']}: a merge with no recorded authored-line identities")
     out["merged"].append(f"{i['path']}: {now[:8]} (merge; compare with the receipt)")
+    if missing_exempt:
+        count = sum(identity in missing_exempt for identity in want)
+        out["merged"].append(f"{i['path']}: {count} superseded line(s); merge listed for review")
 
 
 def main(argv=None):
@@ -1130,6 +1243,9 @@ def main(argv=None):
     for k in ("A", "B", "C", "D", "E", "F", "G", "inconclusive", "recorded"):
         for x in out[k]:
             print(f"  {k}: {x}")
+    for x in out.get("merged", []):
+        if x.endswith("merge listed for review"):
+            print(f"  review: {x}")
     if out["read_only_allowance_used"]:
         print(f"  read-only allowance used by {len(out['read_only_allowance_used'])} command(s)")
     return code

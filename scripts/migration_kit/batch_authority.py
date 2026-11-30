@@ -91,6 +91,9 @@ RULING_FORM_TEXT = "the failures at SHA are baseline-equal"
 # weekly-train:R17: the principal's approval of one member's narrowed suite, bound to the selection the baseline recorded
 POLICY_FORM = re.compile(r"the narrowed suite of (\S+) at selection ([0-9a-f]{8,64}) is approved", re.I)
 POLICY_FORM_TEXT = "the narrowed suite of AGET at selection DIGEST is approved"
+# REQ-V338-035 / HOLD_ROUND_DESIGN.md: per-line attended loss acceptance, exact digests, standalone typed prompt
+ACCEPT_LOSS_FORM = re.compile(r"G2\.2 ACCEPT-LOSS ([0-9a-f]{64}) ([0-9a-f]{64})")
+ACCEPT_LOSS_FORM_TEXT = "G2.2 ACCEPT-LOSS <report_sha256> <line_id>"
 FIRST_BATCHES = re.compile(r"\bbatch(?:es)?\s+([0-9]+[a-z]?(?:\s*(?:,|\band\b|\+|&)\s*[0-9]+[a-z]?)*)", re.I)
 _SCOPE = r"(?:write[ _-]+)?scopes?"
 _DETERMINER = r"(?:(?:the|its|this|their|our|a|an)[ -]+)?"
@@ -259,7 +262,7 @@ def check(batch, records=RECORDS, projects_dir=None, act=None, *, entry=None):
 def transcript_files(entry, projects_dir=None):
     """Select launch evidence by session; an empty entry selects every project transcript for scope history."""
     import check_principal_line as C
-    root = Path(projects_dir or C.DEFAULT_DIR)
+    root = Path(projects_dir or os.environ.get("AGET_MIGRATION_PROJECTS_DIR") or C.DEFAULT_DIR)
     m = re.search(r"session ([0-9a-f]{8})", str(entry.get("source", "")))
     sid = entry.get("session") or (m.group(1) if m else "")
     return sorted(root.glob(f"{sid}*.jsonl")) if sid else sorted(root.glob("*.jsonl"))
@@ -917,7 +920,7 @@ def typed_whole(line, rec, projects_dir=None):
     prompt holding it equals it (whitespace normalized). Shared by baseline-equal rulings and policy approvals."""
     ruling = rec
     import check_principal_line as C
-    root = Path(projects_dir or C.DEFAULT_DIR)
+    root = Path(projects_dir or os.environ.get("AGET_MIGRATION_PROJECTS_DIR") or C.DEFAULT_DIR)
     m = re.search(r"session ([0-9a-f]{8})", str(ruling.get("source", "")))
     sid = ruling.get("session") or (m.group(1) if m else "")
     files = sorted(root.glob(f"{sid}*.jsonl")) if sid else sorted(root.glob("*.jsonl"))
@@ -939,3 +942,93 @@ def provenance(code):
     """How the line reached the transcript, disclosed in every record. Exit 4 is the harness's own evidence (a
     queued_command whose origin kind is human: typed while the session was busy), never a flag the supervisor sets."""
     return "typed" if code == 0 else "typed mid-turn (harness queued_command, origin human; disclosed)"
+
+
+def parse_accept_loss(line):
+    """Return `(report_sha256, line_id, None)` when `line` matches `G2.2 ACCEPT-LOSS <64-lower-hex> <64-lower-hex>`
+    after whitespace normalization, else `(None, None, reason)`. `RESTORE`, prefixes, wildcards and extra words all
+    refuse."""
+    norm = " ".join(str(line or "").split())
+    m = ACCEPT_LOSS_FORM.fullmatch(norm)
+    if not m:
+        return None, None, (f"the accept-loss line is not in the one accepted form {ACCEPT_LOSS_FORM_TEXT!r} "
+                            "(exact 64-character lowercase hex digests, nothing before or after)")
+    return m.group(1), m.group(2), None
+
+
+def verify_accept_loss(receipt, report_sha256, line_id, projects_dir=None):
+    """(ok, why) for a per-line `G2.2 ACCEPT-LOSS` receipt (REQ-V338-035, HOLD_ROUND_DESIGN.md). Requires exact form
+    matching `(report_sha256, line_id)`, an explicit non-empty `session`, and a strictly `typed` standalone prompt in
+    that session's transcript (launch-position first prompt, mid-turn queued command, suggestion, equal-timestamp
+    unproved tie, or surrounding words all refuse)."""
+    if not isinstance(receipt, dict):
+        return False, "accept-loss receipt is not an object"
+    line = receipt.get("line") or ""
+    rep, lid, bad = parse_accept_loss(line)
+    if bad:
+        return False, bad
+    if (rep, lid) != (report_sha256, line_id):
+        return False, "the accept-loss line digests do not match the receipt's (report_sha256, line_id)"
+    sid = str(receipt.get("session") or "").strip()
+    if not sid:
+        return False, "accept-loss receipt lacks an explicit session id"
+    import check_principal_line as C
+    root = Path(projects_dir or os.environ.get("AGET_MIGRATION_PROJECTS_DIR") or C.DEFAULT_DIR)
+    files = sorted(root.glob(f"{sid}*.jsonl"))
+    if not files:
+        return False, f"no transcript for session {sid!r} in {root}"
+    norm_needle = C.normalize(line)
+    errors, hits = [], []
+    for f in files:
+        try:
+            hits.extend((f, p) for p in C.prompts(f, errors_out=errors) if norm_needle in C.normalize(p[2]))
+        except OSError as err:
+            errors.append(f"unreadable transcript {f.name}: {err}")
+    if errors:
+        return False, "; ".join(errors)
+    if not hits:
+        return False, "the accept-loss line is in no principal prompt"
+    newest_ts = max(h[1][0] for h in hits)
+    if not newest_ts:
+        return False, "matching prompt has no timestamp"
+    latest = [h[1] for h in hits if h[1][0] == newest_ts]
+    if any(p[1] != "typed" for p in latest):
+        sources = sorted({str(p[1]) for p in latest if p[1] != "typed"})
+        return False, f"the accept-loss line is not strictly typed (latest source(s): {', '.join(sources)})"
+    if any(C.normalize(p[2]) != norm_needle for p in latest):
+        return False, ("the typed prompt is not exactly the accept-loss line (other words come before or after it); "
+                       "an accept-loss line is typed as a whole prompt of its own")
+    return True, f"typed {newest_ts}"
+
+
+def read_accept_loss_ledger(text, *, aget=None):
+    """Parse `accepted_loss_receipts.jsonl` text strictly: no missing trailing newline, no blank rows, no non-dict rows,
+    no malformed digests or duplicate `line_id`s. Returns `(rows, None)` or `(None, reason)`."""
+    if text and not text.endswith("\n"):
+        return None, "accepted-loss ledger has a truncated row (missing trailing newline)"
+    rows = []
+    seen_ids = set()
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            return None, f"blank row {n} in accepted-loss ledger"
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            return None, f"row {n} of accepted-loss ledger is not valid JSON"
+        if not isinstance(row, dict):
+            return None, f"row {n} of accepted-loss ledger is not an object"
+        req = ("aget", "report_sha256", "line_id", "decision", "line", "session", "source")
+        if not all(isinstance(row.get(k), str) and row[k].strip() for k in req):
+            return None, f"row {n} of accepted-loss ledger lacks required string fields"
+        if row["decision"] != "accept-loss":
+            return None, f"row {n} of accepted-loss ledger has decision {row['decision']!r}, not 'accept-loss'"
+        if aget is not None and row["aget"] != aget:
+            return None, f"row {n} of accepted-loss ledger names {row['aget']!r}, not {aget!r}"
+        rep, lid, bad = parse_accept_loss(row["line"])
+        if bad or (rep, lid) != (row["report_sha256"], row["line_id"]):
+            return None, f"row {n} of accepted-loss ledger has mismatched line/digests"
+        if lid in seen_ids:
+            return None, f"duplicate or conflicting receipt for line {lid[:12]} in accepted-loss ledger"
+        seen_ids.add(lid)
+        rows.append(row)
+    return rows, None

@@ -102,7 +102,7 @@ def test_b148_6_the_text_names_what_is_implemented_and_states_what_is_not():
     assert "The difference a KEEP item asks the session to record is not checked" in NOTES
 
 
-def test_b151_1_the_protocol_text_says_what_the_value_blocks_and_what_it_does_not():
+def test_b151_1_the_protocol_text_says_what_the_value_blocks_and_what_it_does_not(tmp_path):
     """B151 finding 1 (text). The release note names the empty allow-list and states what it does not close; the
     universal "no protocol at all" claim is gone. The code's value is the one the text names. On stage E2c the note
     claimed "allowed no protocol at all" while the value was `none`."""
@@ -110,7 +110,7 @@ def test_b151_1_the_protocol_text_says_what_the_value_blocks_and_what_it_does_no
     spec = importlib.util.spec_from_file_location("launch_batch", ROOT / "scripts/migration_kit/launch_batch.py")
     LB = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(LB)
-    assert LB.session_env()["GIT_ALLOW_PROTOCOL"] == ""
+    assert LB.session_env(tmp_path)["GIT_ALLOW_PROTOCOL"] == ""
     assert "git allowed no\n  protocol at all" not in NOTES
     assert "`GIT_ALLOW_PROTOCOL=` with nothing after it" in NOTES and "a remote helper included" in NOTES
     assert "removes or changes that variable" in NOTES

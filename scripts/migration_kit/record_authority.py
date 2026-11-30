@@ -52,6 +52,7 @@ Usage: python3 scripts/migration_kit/record_authority.py [--key 13 --line "<type
            [--check-line "<typed check line>" --check-change AGET:NAME=CHANGE] [--dry-run]
 """
 import argparse
+import fcntl
 import hashlib
 import json
 import re
@@ -157,7 +158,11 @@ def main(argv=None, records=RECORDS, projects_dir=None):
     ap.add_argument("--baseline-equal", nargs="*", default=[], metavar="AGET=SHA",
                     help="record the principal's ruling that a B8a FAIL at this commit is baseline-equal (K1)")
     ap.add_argument("--ruling-line", help="the principal's typed ruling line for --baseline-equal")
-    ap.add_argument("--evidence", type=Path, help="the batch's evidence folder (with --baseline-equal)")
+    ap.add_argument("--evidence", type=Path, help="the batch's evidence folder (with --baseline-equal or --accept-loss)")
+    ap.add_argument("--accept-loss", metavar="AGET",
+                    help="record verified per-line G2.2 ACCEPT-LOSS receipt(s) for AGET in --evidence (REQ-V338-035)")
+    ap.add_argument("--loss-line", action="append", default=[], metavar="LINE",
+                    help="the principal's typed standalone G2.2 ACCEPT-LOSS <report_sha256> <line_id> line (repeatable)")
     ap.add_argument("--policy", nargs="*", default=[], metavar="AGET=DIGEST",
                     help="record the principal's approval of a member's narrowed suite (weekly-train:R17); DIGEST "
                          "is the selection digest of the member's baseline record in --evidence")
@@ -172,7 +177,8 @@ def main(argv=None, records=RECORDS, projects_dir=None):
         return 1
 
     ordinary = (a.key or a.line or a.act or a.held or a.held_head or a.scope_override or a.check_change
-                or a.check_line or a.baseline_equal or a.ruling_line or a.policy or a.policy_line)
+                or a.check_line or a.baseline_equal or a.ruling_line or a.policy or a.policy_line
+                or a.accept_loss or a.loss_line)
     # Use the gate's location predicate before any scope/launch operation, including dry runs and retirement.
     # Push retains its existing independent path.
     if (a.archive_ledger or a.anchor_archive or a.retire_scope or a.scope_override
@@ -256,6 +262,10 @@ def main(argv=None, records=RECORDS, projects_dir=None):
         return refuse("--check-change needs its own --check-line")
     if a.baseline_equal and not (a.ruling_line and a.evidence):
         return refuse("--baseline-equal needs --ruling-line and --evidence")
+    if bool(a.accept_loss) != bool(a.loss_line):
+        return refuse("--accept-loss and --loss-line go together")
+    if a.accept_loss and not a.evidence:
+        return refuse("--accept-loss needs --loss-line and --evidence")
     if a.policy and not (a.policy_line and a.evidence):
         return refuse("--policy needs --policy-line and --evidence")
     approvals = []          # weekly-train:R17: bound to the selection the member's baseline record holds
@@ -335,12 +345,63 @@ def main(argv=None, records=RECORDS, projects_dir=None):
         ruling["source"] = f"principal, {how}, session {a.session}; recorded by record_authority.py"
         be_rulings.append((target, ruling))
 
-    try:
-        d = json.loads(Path(records).read_text())
-    except (OSError, ValueError):
-        return refuse("unreadable records.json")
-    if not isinstance(d, dict):
-        return refuse("records.json is not a mapping")
+    al_target = None
+    al_rows = []
+    if a.accept_loss:
+        folder = a.evidence / a.accept_loss
+        vdoc, vwhy = RBND.read_current("after_run_check", folder / "after_run_check.json")
+        if vwhy:
+            return refuse(f"accept-loss {a.accept_loss}: after-run verdict: {vwhy}")
+        required, lwhy = RBND.loss_only_eligible(vdoc, aget=a.accept_loss)
+        if lwhy:
+            return refuse(f"accept-loss {a.accept_loss}: {lwhy}")
+        req_set = set(required)
+        seen_batch_ids = set()
+        for raw_line in a.loss_line:
+            norm_line = " ".join(str(raw_line).split())
+            rep_sha, lid, pbad = batch_authority.parse_accept_loss(norm_line)
+            if pbad:
+                return refuse(f"accept-loss {a.accept_loss}: {pbad}")
+            if (rep_sha, lid) not in req_set:
+                return refuse(f"accept-loss {a.accept_loss}: ({rep_sha[:12]}, {lid[:12]}) is not a listed lost line "
+                              "in after_run_check.json")
+            if lid in seen_batch_ids:
+                return refuse(f"accept-loss {a.accept_loss}: duplicate --loss-line for {lid[:12]}")
+            seen_batch_ids.add(lid)
+            probe = {"line": norm_line, "session": a.session}
+            ok, how = batch_authority.verify_accept_loss(probe, rep_sha, lid, projects_dir)
+            if not ok:
+                return refuse(f"accept-loss {a.accept_loss}: {how}")
+            al_rows.append({
+                "aget": a.accept_loss,
+                "report_sha256": rep_sha,
+                "line_id": lid,
+                "decision": "accept-loss",
+                "line": norm_line,
+                "session": a.session,
+                "source": f"principal, {how}, session {a.session}; recorded by record_authority.py",
+            })
+        al_target = folder / "accepted_loss_receipts.jsonl"
+        if al_target.exists():
+            try:
+                prior, lbad = batch_authority.read_accept_loss_ledger(al_target.read_text(), aget=a.accept_loss)
+            except OSError as err:
+                return refuse(f"accept-loss {a.accept_loss}: cannot read {al_target}: {err}")
+            if lbad:
+                return refuse(f"accept-loss {a.accept_loss}: {lbad}")
+            prior_ids = {r["line_id"] for r in prior}
+            dup = next((r["line_id"] for r in al_rows if r["line_id"] in prior_ids), None)
+            if dup:
+                return refuse(f"accept-loss {a.accept_loss}: receipt for {dup[:12]} already recorded in {al_target}")
+
+    d = {}
+    if not a.accept_loss or a.key or scopes or changes or approvals or Path(records).exists():
+        try:
+            d = json.loads(Path(records).read_text())
+        except (OSError, ValueError):
+            return refuse("unreadable records.json")
+        if not isinstance(d, dict):
+            return refuse("records.json is not a mapping")
     if scopes:
         ovs = d.get("scope_overrides", {})
         # Check only entries being extended. A fresh scope may be recorded while another old entry still blocks
@@ -389,8 +450,29 @@ def main(argv=None, records=RECORDS, projects_dir=None):
     if a.dry_run:
         print("dry run: nothing written; would record",
               {"batch": a.key, "held": held, "scopes": list(scopes), "check_changes": [c[:2] for c in changes],
-               "baseline_equal": [str(t) for t, _ in be_rulings]})
+               "baseline_equal": [str(t) for t, _ in be_rulings],
+               "accept_loss": [r["line_id"][:12] for r in al_rows]})
         return 0
+    if al_target is not None:
+        try:
+            with al_target.open("a+", encoding="utf-8") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                stream.seek(0)
+                old = stream.read()
+                prior, lbad = batch_authority.read_accept_loss_ledger(old, aget=a.accept_loss)
+                if lbad:
+                    return refuse(f"accept-loss {a.accept_loss}: {lbad}")
+                prior_ids = {r["line_id"] for r in prior}
+                dup = next((r["line_id"] for r in al_rows if r["line_id"] in prior_ids), None)
+                if dup:
+                    return refuse(f"accept-loss {a.accept_loss}: receipt for {dup[:12]} already recorded in {al_target}")
+                stream.seek(0, os.SEEK_END)
+                for row in al_rows:
+                    stream.write(json.dumps(row, sort_keys=True) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        except OSError as err:
+            return refuse(f"accept-loss {a.accept_loss}: cannot write {al_target}: {err}")
     if scopes:
         try:
             batch_authority.scope_archive_rows(d["scope_overrides"], records, document=d,
@@ -402,7 +484,8 @@ def main(argv=None, records=RECORDS, projects_dir=None):
     for target, ruling in be_rulings:
         target.write_text(json.dumps(ruling, indent=1) + "\n")
     print(f"recorded: batch {a.key}, held {list(held)}, scopes {list(scopes)}, check changes {[c[:2] for c in changes]}"
-          + (f", baseline-equal rulings {[t.parent.name for t, _ in be_rulings]}" if be_rulings else ""))
+          + (f", baseline-equal rulings {[t.parent.name for t, _ in be_rulings]}" if be_rulings else "")
+          + (f", accept-loss receipts {len(al_rows)} for {a.accept_loss}" if al_rows else ""))
     return 0
 
 

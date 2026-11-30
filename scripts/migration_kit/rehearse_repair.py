@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import copy_isolation as CI  # noqa: E402  (the one routine every copy the kit makes goes through)
 import result_binding as RBND  # noqa: E402  (R2: run log and result binding)
 import release_target as R  # noqa: E402  (the framework root a work root must not overlap)
+import suite_at_commit as SAC  # noqa: E402  (run_bounded: the suite in its own process group, killed whole)
 
 HERE = Path(__file__).resolve().parent
 _s = importlib.util.spec_from_file_location("wave_readiness", HERE / "wave_readiness.py")
@@ -51,7 +52,7 @@ _s.loader.exec_module(WR)
 _p = importlib.util.spec_from_file_location("prepare_launch", HERE / "prepare_launch.py")
 PL = importlib.util.module_from_spec(_p)
 _p.loader.exec_module(PL)
-SUITE_TIMEOUT = 1500
+SUITE_TIMEOUT = 1500       # default; a receiver's ruled `suite_timeout` replaces it (FWK-R031, B2 timeout)
 SUMMARY = re.compile(r"^(?:=+ )?(\d+ (?:passed|failed|error|errors|skipped|deselected|xfailed|xpassed|no tests ran)"
                      r".*?) in [\d.]+s")   # -q prints the summary with no ==== border
 
@@ -81,8 +82,10 @@ def code_env(copy):
     return CI.contained_env(Path(copy).parent, copy, check=False)   # suite() checks it immediately before use
 
 
-def suite(root, label, ev, cmd=None):
-    """The receiver's suite; `cmd` is a per-receiver suite command when one is ruled (e.g. the parallel runner)."""
+def suite(root, label, ev, cmd=None, timeout=None):
+    """The receiver's suite; `cmd` is a per-receiver suite command when one is ruled (e.g. the parallel runner), and
+    `timeout` its per-receiver limit in seconds (FWK-R031: a fixed limit below a receiver's real suite time read every
+    run of it as not complete). A timeout still reads as not run, whatever the limit."""
     t0 = time.time()
     argv = shlex.split(cmd) if cmd else [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"]
     try:
@@ -100,17 +103,21 @@ def suite(root, label, ev, cmd=None):
     env = RBND.report_env(env, report, token)
     ign0 = CI.ignore_state(root, also=[("suite environment", env)])   # R1 clause 8 (IGN, R1-T9): immediately before
     try:
-        r = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=SUITE_TIMEOUT, env=env)
+        # FWK-R031 (FWK-R028's G3.1 rehearsal): a bare subprocess.run timeout killed only the runner, and its pytest
+        # workers ran on for 15 min as orphans holding the member's test lock; the whole process group is killed now
+        r = SAC.run_bounded(argv, root, timeout or SUITE_TIMEOUT, env)
         out, rc = r.stdout + r.stderr, r.returncode
     except subprocess.TimeoutExpired as exc:
         out, rc = (exc.stdout or b"").decode() if isinstance(exc.stdout, bytes) else (exc.stdout or ""), "timeout"
     ign = CI.ignore_refusal(ign0, CI.ignore_state(root, also=[("suite environment", env)]), "the suite")
     (ev / f"{label}.txt").write_text(out[-200000:] + (f"\nIGNORE STATE: {ign}\n" if ign else ""))
-    fails, unknown, _ = RBND.report_failures(report, token, out,   # B185 finding 1: the kit's report, not display text
+    fails, unknown, events = RBND.report_failures(report, token, out, outcomes=True,
                                              exit_code=rc if isinstance(rc, int) else None)   # C2a10 (B192 #1)
     summ = next((m.group(1) for ln in reversed(out.splitlines()) if (m := SUMMARY.search(ln))), None)
     ran = rc in (0, 1) and summ is not None      # pytest: 0 all passed, 1 some failed; 2-5 = interrupted/usage/none
     res = {"exit": rc, "summary": summ, "failures": fails, "ran": ran, "seconds": round(time.time() - t0, 1)}
+    res["passed"] = sorted({e["nodeid"] for e in events if e["when"] == "call" and e["outcome"] == "passed"}
+                           - set(fails)) if unknown is None else []
     if ran and unknown:                          # S1_new/S2_new compare id sets: an unknown set does not count
         res.update(ran=False, exit="failing ids not all known", why=unknown)
     if ign:                                      # the result does not count: INCONCLUSIVE at every caller
@@ -162,6 +169,11 @@ def placement_refusals(copy, r, todo):
     """R4 C2, before the first checkout, suite or write in the copy: each path to place is writable (destination_refusal,
     op write), each amendment's file exists and is writable, and each staged source is a regular file."""
     out = []
+    for item in r.get("items", []):
+        if item["op"].startswith("adaptation-"):
+            why = PL.RA.precondition(copy, item)
+            if why:
+                out.append(why)
     if not r.get("placed_by_apply"):
         for i in todo:
             why = CI.destination_refusal(copy, i["path"], "write")
@@ -233,7 +245,7 @@ def rehearse(r, pre_head, scratch, ev_root):
     if git(copy, "rev-parse", "HEAD").stdout.strip() != r["head"]:
         res["verdict"] = "INCONCLUSIVE: the receiver's HEAD moved since the packet was prepared"
         return res
-    todo = [i for i in r["items"] if i["op"] in ("write", "write-upstream")]
+    todo = [i for i in r["items"] if i["op"] in ("write", "write-upstream", "write-delivered")]
     refused = placement_refusals(copy, r, todo)
     if refused:
         res["verdict"] = f"REFUSED: {refused[0]}"
@@ -263,9 +275,12 @@ def rehearse(r, pre_head, scratch, ev_root):
     else:
         for i in todo:   # what `cp -f <staged> <path>` does, at the act: never through a link (R1 clause 2)
             CI.contained_write(copy, i["path"], Path(i["staged"]).read_bytes())
+    res["adaptations_emulated"] = PL.RA.emulate(copy, r)
     res["amendments"] = [amend(copy, x) for x in r.get("amendments", [])]
     res["S2"] = suite(copy, "S2_repaired", ev)
-    res["digest_mismatches"] = [i["path"] for i in r["items"] if i["op"] in ("write", "write-upstream", "verify")
+    res["adaptation_tests_missing"] = PL.RA.execution_missing(r, res["S2"])
+    res["digest_mismatches"] = [i["path"] for i in r["items"]
+                                if i["op"] in ("write", "write-upstream", "write-delivered", "verify")
                                 and sha(copy / i["path"]) != i["sha256"]]
     res["wrong_source"] = [i["path"] for i in r["items"] if i["path"] in WR.CORRECTION_ROW_4
                            and i.get("source") and not i["source"].startswith("aget@")]
@@ -276,7 +291,7 @@ def rehearse(r, pre_head, scratch, ev_root):
     if not all(res[s]["ran"] for s in ("S0", "S1", "S2")):
         res["verdict"] = "INCONCLUSIVE: a suite did not run to a summary (" + ", ".join(
             f"{s} exit {res[s]['exit']}" for s in ("S0", "S1", "S2") if not res[s]["ran"]) + ")"
-    elif res["digest_mismatches"] or res["wrong_source"] or res["S2_new"] or any(
+    elif res["digest_mismatches"] or res["wrong_source"] or res["S2_new"] or res["adaptation_tests_missing"] or any(
             m["entries_amended"] != 1 or not m["pinned_equals_file"] for m in res["amendments"]):
         res["verdict"] = "FAIL"
     elif not res["S1_new"]:

@@ -1,11 +1,11 @@
 # AGET Release Specification
 
-**Version**: 1.19.1
+**Version**: 1.20.0
 **Status**: Active
 **Category**: Process (Release Management)
 **Format Version**: 1.2
 **Created**: 2026-01-04
-**Updated**: 2026-10-05
+**Updated**: 2026-11-28
 **Author**: aget-framework
 **Location**: `aget/specs/AGET_RELEASE_SPEC.md`
 **Change Origin**: prior internal authoring plan Gate 2.2
@@ -1459,6 +1459,19 @@ Wired into `scripts/validate_release_gate.py --phase pre-release` as blocking va
 
 ---
 
+### CAP-REL-038: Off-Release Delivery Closure
+
+| ID | Pattern | Statement |
+|----|---------|-----------|
+| CAP-REL-038-01 | event-driven | WHEN the framework or a supervisor delivers framework-owned bytes to receivers outside a tagged release (a composed or repair payload), THEN the delivery SHALL be recorded in an Off-Release Delivery register with: path, the delivered bytes' SHA-256, the base release tag, the receivers, and the authorizing ruling. |
+| CAP-REL-038-02 | ubiquitous | Each open register entry SHALL be resolved by the next minor release: **absorbed** (canon carries the delivered behaviour) or **retired** (the release documents its removal and the migration replaces it). |
+| CAP-REL-038-03 | conditional | IF a release reaches its scope lock with an open register entry for a path it ships, THEN the scope SHALL carry a row that absorbs or retires it, or a principal ruling deferring it with a named vehicle. |
+| CAP-REL-038-04 | ubiquitous | A release that changes the meaning of an observable a receiver relies on because of an absorption (for example a count's denominator) SHALL say so in its release note. |
+
+**Verification (`V-REL-038`)**: A release scope lock with an open register entry for a shipped path and no row or deferral ruling fails the scope-lock check.
+
+---
+
 ## Release Gate Structure
 
 Standard release gates per PROJECT_PLAN:
@@ -1724,6 +1737,10 @@ Per the two-level model (L742): requirements define principal intent (human leve
 ---
 
 ## Changelog
+
+### v1.20.0 (2026-11-28)
+
+- Added CAP-REL-038: Off-Release Delivery Closure (`CAP-REL-038-01` through `CAP-REL-038-04`, `V-REL-038`), requiring off-release framework-delivered files at registered receivers to be recorded and either absorbed, retired, or explicitly deferred with a named target minor version at scope lock.
 
 ### v1.19.1 (2026-10-05)
 

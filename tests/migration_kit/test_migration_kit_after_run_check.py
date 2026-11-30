@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from test_migration_kit_launch_packet import classify_merge, classify_merge_pins, POSITIONAL_SUPERSESSION_CASES  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "after_run_check", ROOT / "scripts/migration_kit/after_run_check.py")
@@ -391,11 +393,303 @@ def test_a_merge_item_is_judged_by_its_authored_lines_and_listed(run):
     go, _, _ = run
     keep = hashlib.sha256(b"release x").hexdigest()
     item = {"path": "scripts/x.py", "op": "hold", "kind": "authored", "authored_lines": 1, "staged": "s",
-            "authored_ids": [keep]}
+            "authored_ids": [keep], "release_ids": [keep], "pre": sha("receiver before merge\n")}
     code, out = go(packet_items=[item])
     assert code == 0 and out["merged"] and out["merged"][0].startswith("scripts/x.py")
     code, out = go(packet_items=[{**item, "authored_ids": [keep, hashlib.sha256(b"gone").hexdigest()]}])
     assert code == 1 and any("your own line(s) are gone" in x for x in out["D"])
+
+
+@pytest.fixture
+def judge_merge(run):
+    """Commit synthetic merges with a fixed release addition, optionally varying their working copy.
+
+    These preservation tests carry adoption metadata. Blank/absent files still fail both checks.
+    """
+    go, root, _ = run
+    def judge(authored, superseded, committed, working=None, op="hold", absent_from=()):
+        release = "required release addition"
+        if committed.strip():
+            committed += "\n" + release + "\n"
+        if working is not None and working.strip():
+            working += "\n" + release + "\n"
+        path = root / "scripts/x.py"
+        path.write_text(committed)
+        if "HEAD" in absent_from:
+            path.unlink()
+        subprocess.run(["git", "-C", str(root), "add", "-A", "scripts/x.py"], check=True)
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "--allow-empty", "-qm", "merge"], check=True)
+        if "HEAD" in absent_from:
+            path.write_text(committed)
+        if working is not None:
+            path.write_text(working)
+        if "working tree" in absent_from:
+            path.unlink()
+        item = {"path": "scripts/x.py", "op": op, "kind": "authored", "authored_lines": len(authored),
+                "staged": "s", "authored_ids": [sha(line.strip()) for line in authored],
+                "release_ids": [sha(release)], "pre": sha("receiver before merge\n")}
+        if superseded is not None:  # None models a packet with no superseded-pin exemption key.
+            item["superseded_occurrences"] = superseded
+        return go(packet_items=[item])
+    return judge
+
+
+@pytest.mark.parametrize("kept", [False, True])
+@pytest.mark.parametrize("authored,superseded,required", [
+    pytest.param(["receiver-only note", "uses: actions/checkout@v5"], [1], "receiver-only note",
+                 id="adjacent-insertion-before"),
+    pytest.param(["uses: actions/checkout@v5", "receiver-only note"], [0], "receiver-only note",
+                 id="adjacent-insertion-after"),
+    pytest.param(["uses: actions/checkout@v5", "timeout = 60"], [0], "timeout = 60",
+                 id="mixed-replace-block"),
+    pytest.param(["uses: actions/checkout@v5", "uses: actions/checkout@v5"], [0],
+                 "uses: actions/checkout@v5", id="repeated-identity"),
+    pytest.param(["uses: actions/checkout@v5"], [], "uses: actions/checkout@v5",
+                 id="release-kept-upstream"),
+    pytest.param(["receiver-only note"], [], "receiver-only note", id="pure-insertion"),
+])
+def test_non_superseded_identity_must_survive(judge_merge, authored, superseded, required, kept):
+    merged = "uses: actions/checkout@v7\n" + (required + "\n" if kept else "")
+    code, out = judge_merge(authored, superseded, merged)
+    assert (code, out["verdict"]) == ((0, "PASS") if kept else (1, "FAIL"))
+    missing_count = authored.count(required)
+    assert out["D"] == ([] if kept else [
+        f"scripts/x.py: merged, but {missing_count} of your own line(s) are gone from the {where}"
+        for where in ("working tree", "HEAD")])
+    review = [line for line in out["merged"] if "superseded" in line]
+    assert bool(review) == (bool(superseded) and len(set(authored)) > 1)
+
+
+@pytest.mark.parametrize("op", ["hold", "merged"])
+@pytest.mark.parametrize("missing_from", ["neither", "both", "working tree", "HEAD"])
+def test_3077_faithful_merge_passes_and_missing_superseded_lines_are_listed(judge_merge, op, missing_from):
+    authored = ["uses: actions/checkout@v5", "uses: actions/setup-python@v6"]
+    own = "\n".join(authored) + "\n"
+    release = "uses: actions/checkout@v7\nuses: actions/setup-python@v7\n"
+    committed = release if missing_from in ("both", "HEAD") else own
+    working = release if missing_from in ("both", "working tree") else own
+    code, out = judge_merge(authored, [0, 1], committed, working, op)
+    assert (code, out["verdict"], out["D"]) == (0, "PASS", [])
+    assert len(out["merged"]) == (1 if missing_from == "neither" else 2)
+    if missing_from != "neither":
+        assert out["merged"][-1] == "scripts/x.py: 2 superseded line(s); merge listed for review"
+
+
+@pytest.mark.parametrize("missing_from", ["working tree", "HEAD"])
+def test_non_exempt_identity_is_checked_in_both_copies(judge_merge, missing_from):
+    authored = ["uses: actions/checkout@v5", "receiver-only note"]
+    kept = "uses: actions/checkout@v7\nreceiver-only note\n"
+    dropped = "uses: actions/checkout@v7\n"
+    code, out = judge_merge(authored, [0], dropped if missing_from == "HEAD" else kept,
+                           dropped if missing_from == "working tree" else kept)
+    assert (code, out["verdict"]) == (1, "FAIL")
+    assert out["D"] == [f"scripts/x.py: merged, but 1 of your own line(s) are gone from the {missing_from}"]
+
+
+@pytest.mark.parametrize("superseded", [None, []])
+@pytest.mark.parametrize("kept", [False, True])
+def test_packet_without_pin_exemptions_retains_m4_identity_preservation(judge_merge, superseded, kept):
+    # Two recorded occurrences need only one surviving occurrence (M4), even without the exemption key.
+    code, out = judge_merge(["receiver-only note"] * 2, superseded,
+                           "receiver-only note\n" if kept else "release\n")
+    assert (code, out["verdict"]) == ((0, "PASS") if kept else (1, "FAIL"))
+    assert out["D"] == ([] if kept else [
+        f"scripts/x.py: merged, but 2 of your own line(s) are gone from the {where}"
+        for where in ("working tree", "HEAD")])
+    assert len(out["merged"]) == 1
+
+
+@pytest.mark.parametrize("superseded", [[0], [1], [0, 1]])
+def test_repeated_identity_requires_every_occurrence_to_be_superseded(judge_merge, superseded):
+    code, out = judge_merge(["uses: actions/checkout@v5"] * 2, superseded, "uses: actions/checkout@v7\n")
+    all_superseded = superseded == [0, 1]
+    assert (code, out["verdict"]) == ((0, "PASS") if all_superseded else (1, "FAIL"))
+    assert bool(out["D"]) == (not all_superseded)
+    assert len(out["merged"]) == (2 if all_superseded else 1)
+    if all_superseded:
+        assert out["merged"][-1] == "scripts/x.py: 2 superseded line(s); merge listed for review"
+
+
+@pytest.mark.parametrize("kept", [False, True])
+@pytest.mark.parametrize("old,current,new,expected,required", POSITIONAL_SUPERSESSION_CASES)
+def test_review_cases_require_non_superseded_lines_in_the_merge(
+        classify_merge_pins, judge_merge, old, current, new, expected, required, kept):
+    item = classify_merge_pins(old, current, new)
+    assert item["superseded_occurrences"] == expected
+    upstream = {line.strip() for text in (old, new) for line in text.splitlines()}
+    authored = [line.strip() for line in current.splitlines() if line.strip() and line.strip() not in upstream]
+    assert item["authored_ids"] == [sha(line) for line in authored]
+    required_ids = {identity for idx, identity in enumerate(item["authored_ids"]) if idx not in expected}
+    preserved = [line for line in authored if sha(line) in required_ids and (kept or line != required)]
+    code, out = judge_merge(authored, item["superseded_occurrences"], new + "\n".join(preserved) + "\n")
+    assert (code, out["verdict"]) == ((0, "PASS") if kept else (1, "FAIL"))
+    assert out["D"] == ([] if kept else [
+        f"scripts/x.py: merged, but {authored.count(required)} of your own line(s) are gone from the {where}"
+        for where in ("working tree", "HEAD")])
+
+
+@pytest.mark.parametrize("old,current,new,expected", [
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [0], id="3077-workflow-pin"),
+    pytest.param("timeout = 30\n", "timeout = 60\n", "timeout = config.timeout\n",
+                 [], id="3077-configurable-timeout"),
+    pytest.param("job1:\nuses: actions/checkout@v4\njob2:\nuses: actions/checkout@v4\n",
+                 "job1:\nuses: actions/checkout@v5\njob2:\nuses: actions/checkout@v4\n",
+                 "job1:\nuses: actions/checkout@v7\njob2:\nuses: actions/checkout@v4\n", [0], id="review-5"),
+])
+def test_positional_preparation_exempts_only_action_pins(classify_merge_pins, judge_merge, old, current, new, expected):
+    item = classify_merge_pins(old, current, new)
+    assert item["superseded_occurrences"] == expected
+    upstream = {line.strip() for text in (old, new) for line in text.splitlines()}
+    authored = [line.strip() for line in current.splitlines() if line.strip() and line.strip() not in upstream]
+    code, out = judge_merge(authored, item["superseded_occurrences"], new)
+    assert (code, out["verdict"]) == ((0, "PASS") if expected else (1, "FAIL"))
+    assert out["D"] == ([] if expected else [
+        f"scripts/x.py: merged, but 1 of your own line(s) are gone from the {where}"
+        for where in ("working tree", "HEAD")])
+    review = [line for line in out["merged"] if "superseded" in line]
+    assert review == (["scripts/x.py: 1 superseded line(s); merge listed for review"] if expected else [])
+
+
+@pytest.mark.parametrize("old,current,new", [("a=1\n", "a=1 b=5\n", "a=2\n"),
+                                          ("x=1\n", "y x=1\n", "z=1\n")])
+def test_boundary_insertions_must_survive_the_merge(classify_merge_pins, judge_merge, old, current, new):
+    item = classify_merge_pins(old, current, new)
+    assert item["superseded_occurrences"] == []
+    code, out = judge_merge([current.strip()], item["superseded_occurrences"], new)
+    assert (code, out["verdict"]) == (1, "FAIL")
+    assert out["D"] == [
+        f"scripts/x.py: merged, but 1 of your own line(s) are gone from the {where}"
+        for where in ("working tree", "HEAD")]
+
+
+@pytest.mark.parametrize("kept_python", [False, True])
+def test_3077_co_rewritten_third_job_exempts_every_checkout_occurrence(classify_merge, judge_merge, kept_python):
+    old = ("job1:\n- uses: actions/checkout@v3\n"
+           "job2:\n- uses: actions/checkout@v3\n"
+           "job3:\n- uses: actions/checkout@v3\n")
+    current = ("job1:\n- uses: actions/checkout@v6\n"
+               "job2:\n- uses: actions/checkout@v6\n"
+               "job3:\n- uses: actions/checkout@v6\n"
+               "- name: Set up Python\n"
+               "  uses: actions/setup-python@v6\n"
+               "  with:\n"
+               "    python-version: '3.12'\n")
+    new = ("job1:\n- uses: actions/checkout@v7\n"
+           "job2:\n- uses: actions/checkout@v7\n"
+           "job3:\n- uses: actions/checkout@v7\n"
+           "- name: Set up Python\n"
+           "  uses: actions/setup-python@v7\n"
+           "  with:\n"
+           "    python-version: '3.11'\n")
+    item = classify_merge(old, current, new)
+    authored = ["- uses: actions/checkout@v6"] * 3 + ["uses: actions/setup-python@v6", "python-version: '3.12'"]
+    assert item["authored_ids"] == [sha(line) for line in authored]
+    assert item["superseded_occurrences"] == [0, 1, 2, 3]
+    code, out = judge_merge(authored, item["superseded_occurrences"],
+                           new + ("    python-version: '3.12'\n" if kept_python else ""))
+    assert (code, out["verdict"]) == ((0, "PASS") if kept_python else (1, "FAIL"))
+    assert out["D"] == ([] if kept_python else [
+        f"scripts/x.py: merged, but 1 of your own line(s) are gone from the {where}"
+        for where in ("working tree", "HEAD")])
+    assert out["merged"][-1] == "scripts/x.py: 4 superseded line(s); merge listed for review"
+
+
+@pytest.mark.parametrize("op", ["hold", "merged"])
+@pytest.mark.parametrize("absent_from", [(), ("working tree",), ("HEAD",), ("working tree", "HEAD")])
+def test_all_exempt_authored_ids_still_require_a_file_in_both_copies(judge_merge, op, absent_from):
+    code, out = judge_merge(["uses: actions/checkout@v5"], [0], "uses: actions/checkout@v7\n",
+                           op=op, absent_from=absent_from)
+    assert (code, out["verdict"]) == ((1, "FAIL") if absent_from else (0, "PASS"))
+    assert out["D"] == [finding for where in absent_from for finding in (
+        f"scripts/x.py: merged, but 1 release line(s) are missing from the {where} — the release was not adopted",
+        f"scripts/x.py: merged, but the file is absent from the {where}")]
+
+
+@pytest.mark.parametrize("op", ["hold", "merged"])
+@pytest.mark.parametrize("empty", ["", " \n\t\n"])
+@pytest.mark.parametrize("empty_from", [("working tree",), ("HEAD",), ("working tree", "HEAD")])
+def test_all_exempt_authored_ids_still_require_nonblank_content(judge_merge, op, empty, empty_from):
+    release = "uses: actions/checkout@v7\n"
+    code, out = judge_merge(["uses: actions/checkout@v5"], [0],
+                           empty if "HEAD" in empty_from else release,
+                           empty if "working tree" in empty_from else release, op)
+    assert (code, out["verdict"]) == (1, "FAIL")
+    assert out["D"] == [finding for where in empty_from for finding in (
+        f"scripts/x.py: merged, but 1 release line(s) are missing from the {where} — the release was not adopted",
+        f"scripts/x.py: merged, but the file is empty in the {where}")]
+
+
+@pytest.mark.parametrize("superseded", [None, [], [1]])
+@pytest.mark.parametrize("missing_from", [("working tree",), ("HEAD",), ("working tree", "HEAD")])
+@pytest.mark.parametrize("missing_content", [None, "", " \n\t\n"], ids=["absent", "empty", "blank"])
+def test_absent_or_empty_merge_reports_adoption_and_preservation(judge_merge, superseded, missing_from, missing_content):
+    own = "receiver-only note\nuses: actions/checkout@v5\n"
+    code, out = judge_merge(own.splitlines(), superseded,
+                           missing_content if "HEAD" in missing_from and missing_content is not None else own,
+                           missing_content if "working tree" in missing_from and missing_content is not None else own,
+                           absent_from=missing_from if missing_content is None else ())
+    assert (code, out["verdict"]) == (1, "FAIL")
+    assert out["D"] == [finding for where in missing_from for finding in (
+        f"scripts/x.py: merged, but 1 release line(s) are missing from the {where} — the release was not adopted",
+        f"scripts/x.py: merged, but the file is absent from the {where}" if missing_content is None else
+        f"scripts/x.py: merged, but the file is empty in the {where}")]
+
+
+@pytest.mark.parametrize("superseded", [[], [0]])
+@pytest.mark.parametrize("entry", ["file", "absent", "directory", "link", "fifo"])
+def test_all_exempt_authored_ids_still_require_a_regular_working_tree_entry(run, entry, superseded):
+    _, root, _ = run
+    path = root / "scripts/x.py"
+    if entry != "file":
+        path.unlink()
+        if entry == "directory":
+            path.mkdir()
+        elif entry == "link":
+            path.symlink_to("RECEIPT.md")
+        elif entry == "fifo":
+            os.mkfifo(path)
+    item = {"path": "scripts/x.py", "authored_ids": [sha("release x")], "superseded_occurrences": superseded,
+            "release_ids": [sha("release x")], "pre": sha("receiver before merge\n")}
+    out = {"D": [], "merged": [], "inconclusive": []}
+    C.judge_kept_or_merged(root, item, "authored_ids", C.tree_print(root, item["path"]), out)
+    if entry == "file":
+        assert out["D"] == []
+    elif entry == "absent":
+        assert out["D"] == [
+            "scripts/x.py: merged, but 1 release line(s) are missing from the working tree — the release was not adopted",
+            "scripts/x.py: merged, but the file is absent from the working tree"]
+    else:
+        kind = "link" if entry == "link" else "other"
+        assert out["D"] == [
+            f"scripts/x.py: merged, but the working tree holds a {kind}, not a regular file",
+            "scripts/x.py: merged, but 1 release line(s) are missing from the working tree — the release was not adopted"]
+    assert any("superseded" in line for line in out["merged"]) == (bool(superseded) and entry != "file")
+    assert not out["inconclusive"]
+
+
+def test_main_prints_superseded_review_line(judge_merge, capsys):
+    code, out = judge_merge(["uses: actions/checkout@v5"], [0], "uses: actions/checkout@v7\n")
+    assert (code, out["verdict"]) == (0, "PASS")
+    assert f"  review: {out['merged'][-1]}" in capsys.readouterr().out.splitlines()
+
+
+def test_main_does_not_print_review_for_superseded_path_without_superseded_lines(run, capsys):
+    go, root, _ = run
+    path = root / "docs/superseded.md"
+    path.parent.mkdir()
+    path.write_text("receiver-only note\nrelease addition\n")
+    subprocess.run(["git", "-C", str(root), "add", "docs/superseded.md"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-qm", "merge"], check=True)
+    item = {"path": "docs/superseded.md", "op": "hold", "kind": "authored", "authored_lines": 1,
+            "staged": "s", "authored_ids": [sha("receiver-only note")], "superseded_occurrences": [],
+            "release_ids": [sha("release addition")], "pre": sha("receiver-only note\n")}
+    code, out = go(packet_items=[item], extra_args=["--write-set", "scripts/*", "docs/*"])
+    assert (code, out["verdict"], out["D"]) == (0, "PASS", [])
+    assert len(out["merged"]) == 1 and out["merged"][0].startswith("docs/superseded.md:")
+    assert not any(line.startswith("  review:") for line in capsys.readouterr().out.splitlines())
 
 
 def test_a_file_changed_outside_the_write_set_fails_E(run):
@@ -1563,7 +1857,8 @@ def test_b189_1_a_committed_symbolic_link_does_not_pass_as_file_bytes(run, case)
         items = [{"path": "scripts/x.py", "op": "hold", "kind": "no-source", "pre": digest}]
     if case == "merge":
         items = [{"path": "scripts/x.py", "op": "hold", "kind": "authored", "authored_lines": 1,
-                  "authored_ids": [hashlib.sha256(b"release x").hexdigest()]}]
+                  "authored_ids": [hashlib.sha256(b"release x").hexdigest()],
+                  "release_ids": [sha("release x")], "pre": sha("receiver before merge\n")}]
     code, out = go(packet_items=items)
     assert (code, out["verdict"]) == (0, "PASS"), out
     path = SKILL if case == "protected-A" else "scripts/x.py"
@@ -1633,7 +1928,8 @@ def test_e2i14_preread_3_a_merge_replaced_by_a_link_to_its_lines_fails_D(run, tm
     (root / "scripts" / "x.py").unlink()
     (root / "scripts" / "x.py").symlink_to(outside)
     code, out = go(packet_items=[item])
-    assert code == 1 and any("holds a link, not a regular file" in x for x in out["D"]), out["D"]
+    assert code == 1 and out["D"] == [
+        "scripts/x.py: merged, but the working tree holds a link, not a regular file"], out["D"]
 
 
 # --- E2i16: FWK-OVSR6's E2i15 pre-read 3 (reproduced): a reading that cannot be taken equals nothing ----------------

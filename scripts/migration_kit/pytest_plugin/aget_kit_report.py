@@ -17,6 +17,7 @@ one run's output (a session's tool result) can name which invocation in the repo
 not that line, is the result; the line only selects. Not an authentication: code running inside pytest can read and
 change this module and the report (result_binding's stated limit: R2 binds results, it does not authenticate them).
 """
+import ast
 import fnmatch
 import inspect
 import json
@@ -24,6 +25,7 @@ import os
 import shlex
 import stat
 import threading
+import textwrap
 import types
 import unittest
 import uuid
@@ -295,7 +297,8 @@ def pytest_plugin_registered(plugin, manager):
         for h in _EXECUTION_HOOKS:
             for impl in getattr(manager.hook, h).get_hookimpls():
                 if impl.plugin is plugin:
-                    _registered_execution.append((h, _impl_owner(impl)))
+                    if not _yield_only_protocol(h, impl):
+                        _registered_execution.append((h, _impl_owner(impl)))
     except Exception:                                    # unknown is never empty
         _registered_producers.append(("(registration unreadable)", plugin))
 
@@ -320,6 +323,80 @@ def _own_dirs():
     import pluggy
     return tuple(os.path.realpath(os.path.dirname(m.__file__)) + os.sep for m in (_pytest, pluggy)) + (
         os.path.realpath(os.path.dirname(__file__)) + os.sep,)
+
+
+def _yield_only_protocol(hook, impl):
+    """I218/re-freeze 10: an old-style protocol wrapper with no dispatch or outcome control in its own code.
+
+    Admit a single unconditional, unbound bare yield, optionally surrounded by bookkeeping calls (as in a
+    tracked-write guard). Only standalone calls and `if NAME is not None` guards around such calls are supported;
+    no assignment, result access, return, raise, exception handling, loop, delegation or conditional yield.
+    New-style wrappers are NOT equivalent: an unbound yield there replaces the hook result with None.
+
+    This is a control-flow check, not authentication or a purity proof of called Python. The independent census,
+    declared-code identity, machinery checks and per-body outcome witness remain mandatory: e.g. a bookkeeping
+    helper replacing item.runtest or hiding a failing body must still leave the run unproven. Check registration
+    history AND the final implementations, so an unsafe hook cannot unregister itself to erase its history.
+    Source alone is insufficient: compare the compiled body with the actual registered function's code.
+    """
+    if hook != "pytest_runtest_protocol" or not impl.hookwrapper or impl.wrapper:
+        return False
+    fn = impl.function
+    if not isinstance(fn, types.FunctionType) or fn.__closure__ or not inspect.isgeneratorfunction(fn):
+        return False
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
+        if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+            return False
+        definition = tree.body[0]
+        # Compile without executing decorators/defaults. Future flags belong to the source function, not this module.
+        import __future__
+        import sys
+        flags = sum(getattr(__future__, n).compiler_flag for n in __future__.all_feature_names)
+        compiled = compile(tree, "<kit-wrapper-check>", "exec", flags=fn.__code__.co_flags & flags,
+                           dont_inherit=True, optimize=sys.flags.optimize)
+        codes = [c for c in compiled.co_consts if isinstance(c, types.CodeType)]
+        if len(codes) != 1:
+            return False
+        def same_code(a, b):
+            fields = ("co_code", "co_names", "co_varnames", "co_argcount", "co_posonlyargcount",
+                      "co_kwonlyargcount", "co_freevars", "co_cellvars", "co_flags", "co_exceptiontable")
+            return all(getattr(a, k, None) == getattr(b, k, None) for k in fields) and a.co_consts == b.co_consts
+        if not same_code(codes[0], fn.__code__):
+            return False
+        body = list(definition.body)
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            body.pop(0)
+        bare_yield = lambda n: (isinstance(n, ast.Expr) and isinstance(n.value, ast.Yield)
+                                and n.value.value is None)
+        if sum(bare_yield(n) for n in body) != 1:
+            return False
+        forbidden = {"force_result", "force_exception", "get_result", "excinfo"}
+        if any(isinstance(n, ast.Attribute) and n.attr in forbidden or
+               isinstance(n, ast.Name) and n.id in forbidden for n in ast.walk(definition)):
+            return False
+        def call(n):
+            # Values passed to helpers cannot include the yield's Result, arbitrary expressions or future items.
+            if not isinstance(n, ast.Expr) or not isinstance(n.value, ast.Call):
+                return False
+            c = n.value
+            f = c.func
+            target = isinstance(f, ast.Name) or (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name))
+            return target and not c.keywords and all(isinstance(a, ast.Name) and a.id == "item" for a in c.args)
+        def bookkeeping(n):
+            if isinstance(n, ast.Pass) or call(n):
+                return True
+            if not isinstance(n, ast.If) or n.orelse:
+                return False
+            t = n.test
+            return (isinstance(t, ast.Compare) and isinstance(t.left, ast.Name) and len(t.ops) == 1
+                    and isinstance(t.ops[0], ast.IsNot) and len(t.comparators) == 1
+                    and isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value is None
+                    and all(call(x) for x in n.body))
+        return all(bare_yield(n) or bookkeeping(n) for n in body)
+    except Exception:  # unreadable/dynamic/unsupported code is not a reason to waive the execution-hook refusal
+        return False
 
 
 def _impl_owner(impl):
@@ -778,7 +855,8 @@ def _late_unproven():
     if _CFG:                          # D2 (B199 finding 1 (a)): execution hooks from member code
         pm = _CFG[0].pluginmanager
         for h in _EXECUTION_HOOKS:
-            found += [(h, _impl_owner(impl)) for impl in getattr(pm.hook, h).get_hookimpls()]
+            found += [(h, _impl_owner(impl)) for impl in getattr(pm.hook, h).get_hookimpls()
+                      if not _yield_only_protocol(h, impl)]
     for h, mod in dict.fromkeys((h, str(m)) for h, m in found):
         if not _own(mod):
             pre.append(f"a member plugin implements {h} ({mod[:60]}), so a test body is not proven to have run")
@@ -981,7 +1059,17 @@ def pytest_unconfigure(config):
                 "dropped": max(_itemcount - _collected - len(set(_deselected)), 0)})   # distinct ids (pre-read 4)
 
 
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_terminal_summary(terminalreporter):
-    """Print this invocation's report marker when the kit report descriptor is available."""
-    if _fd is not None:
+    """Print this invocation's report marker when the kit report descriptor is available.
+    v3.38.0 pre-tag proof (F-G22-7): printed after the terminal summary, so after pytest's short test summary (the
+    terminal reporter's own wrapper prints the FAILED/ERROR lines once the plain summary hooks have run); pytest's count
+    line follows. A session's tool result keeps only the head and the tail of a long output; printed inside the
+    summary, the marker sat above every FAILED/ERROR line, and a run with many of them left it in the cut middle (0
+    report lines). An outer wrapper (tryfirst) runs its part after the yield once every inner wrapper has finished.
+    Stated limit: a tryfirst wrapper registered later, or interrupt diagnostics, can still print after the marker.
+    Codex SO1 (FWK-R013): when an inner summary hook raised, no marker is printed (the old plain hook never ran then),
+    so a failed summary cannot select an invocation whose finish record still reads exit 0."""
+    outcome = yield
+    if getattr(outcome, "excinfo", None) is None and _fd is not None:
         terminalreporter.write_line(MARK + INV)

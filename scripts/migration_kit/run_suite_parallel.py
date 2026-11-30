@@ -11,6 +11,9 @@ Deselection is DISCLOSED, never silent: with --deselect-file, each listed node i
 file's process, and the output names every deselected id before the summary. A test file whose pytest exits with an
 error code (2, 3 or 4) is reported as an ERROR line, so it can never read as green.
 
+Each child declares the receiver's effective discovery patterns and testpaths through override-ini arguments.
+A settings probe that cannot be read refuses the run; it never substitutes pytest defaults.
+
 Output: a `short test summary info` header, the FAILED/ERROR lines of every file's own short test summary as the kit's
 one reader reads them (result_binding; B180, B182 finding 1), an `IDS-UNKNOWN` line for a file whose failing ids it
 cannot read or whose pytest did not finish (never an id: the kit's reader then reads the run's ids as not all known),
@@ -28,8 +31,10 @@ Usage (from the receiver's root): python3 <path>/run_suite_parallel.py [--desele
 """
 import argparse
 import concurrent.futures as cf
+import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -38,6 +43,46 @@ from pathlib import Path
 
 COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?|subtests passed)")
 ORDER = ["failed", "passed", "skipped", "deselected", "xfailed", "xpassed", "error", "warning", "subtests passed"]
+COLLECTION_SETTINGS = ("python_files", "python_classes", "python_functions", "testpaths")
+_SETTINGS_MARK = "run-suite-collection-settings: "
+_SETTINGS_PROBE = '''import json
+from _pytest.config import get_config
+c = get_config(["--noconftest", "-p", "no:cacheprovider"])
+try:
+    c.parse(["--noconftest", "-p", "no:cacheprovider"])
+    print("run-suite-collection-settings: " + json.dumps({n: c.getini(n) for n in
+          ("python_files", "python_classes", "python_functions", "testpaths")}))
+finally:
+    c._ensure_unconfigure()
+'''
+
+
+def collection_args(root):
+    """Read pytest's effective ini/addopts settings without collecting or loading receiver conftests.
+
+    Probe in a separate process: loading the report plugin restores the receiver's environment, which must
+    not consume this runner's report environment before its children inherit it. The probe writes no report.
+    Each real child still loads conftests and declares its own file root; hidden ignores/selection stay hidden
+    and the unchanged report plugin still refuses them.
+    """
+    env = dict(os.environ)
+    for name in ("AGET_KIT_REPORT", "AGET_KIT_REPORT_TOKEN"):
+        env.pop(name, None)
+    try:
+        p = subprocess.run([sys.executable, "-c", _SETTINGS_PROBE], cwd=root, env=env,
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit("run_suite_parallel: cannot declare collection settings: probe timed out") from exc
+    rows = [line[len(_SETTINGS_MARK):] for line in p.stdout.splitlines() if line.startswith(_SETTINGS_MARK)]
+    try:
+        settings = json.loads(rows[0]) if p.returncode == 0 and len(rows) == 1 else None
+        if not isinstance(settings, dict) or set(settings) != set(COLLECTION_SETTINGS) or any(
+                not isinstance(v, list) or any(not isinstance(x, str) for x in v) for v in settings.values()):
+            raise ValueError("effective collection settings unavailable")
+    except (ValueError, TypeError) as exc:
+        raise SystemExit(f"run_suite_parallel: cannot declare collection settings: {exc}; "
+                         f"{(p.stderr.strip().splitlines() or ['probe returned no settings'])[-1]}") from exc
+    return [arg for name in COLLECTION_SETTINGS for arg in ("-o", f"{name}={shlex.join(settings[name])}")]
 
 
 def discover(root):
@@ -67,10 +112,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import result_binding as RBND  # noqa: E402  (B182 finding 1: the kit's one failing-id reader, applied per file)
 
 
-def run_one(root, f, nodes):
+def run_one(root, f, nodes, selection=()):
     """Run pytest on one test file with its deselections; return (file, exit code, output)."""
     des = [a for n in nodes if n.startswith(f + "::") for a in ("--deselect", n)]
-    p = subprocess.run([sys.executable, "-m", "pytest", f, "-q", "-rfE", "-p", "no:cacheprovider", *des], cwd=root,
+    p = subprocess.run([sys.executable, "-m", "pytest", f, "-q", "-rfE", "-p", "no:cacheprovider", *selection, *des], cwd=root,
                        capture_output=True, text=True)
     return f, p.returncode, p.stdout + p.stderr
 
@@ -84,11 +129,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     root = a.root.resolve()
     nodes = deselected(root, a.deselect_file)
+    selection = collection_args(root)
     files = discover(root)
     t0 = time.time()
     totals, lines, errors, unknown, children = {}, [], [], [], []
     with cf.ThreadPoolExecutor(max_workers=a.workers) as ex:
-        for f, rc, out in ex.map(lambda f: run_one(root, f, nodes), files):
+        for f, rc, out in ex.map(lambda f: run_one(root, f, nodes, selection), files):
             marks = [ln.strip() for ln in out.splitlines() if ln.strip().startswith(RBND.REPORT_MARK)]
             m = RBND._MARK_LINE.fullmatch(marks[0]) if len(marks) == 1 else None
             children.append(m.group(2) if m and m.group(1) == "pytest" else None)   # C2a7: this file's invocation

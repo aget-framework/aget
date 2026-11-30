@@ -575,7 +575,8 @@ def test_b153_2_the_suite_group_is_killed_when_its_wait_raises(tmp_path, monkeyp
 
 
 def test_b153_2_the_suite_group_is_killed_when_its_input_write_raises(tmp_path, monkeypatch):
-    """B153 finding 2 (REVW5's falsifier): a broken pipe writing the hook's stdin still kills the group."""
+    """B153 finding 2 (REVW5's falsifier): a broken pipe writing the hook's stdin still kills the group. Since #3085
+    the broken pipe no longer escapes: the child's own exit code is returned."""
     seen = []
 
     class Input:
@@ -586,9 +587,60 @@ def test_b153_2_the_suite_group_is_killed_when_its_input_write_raises(tmp_path, 
             pass
     monkeypatch.setattr(S.subprocess, "Popen", lambda *a, **k: _Process(None, Input()))
     monkeypatch.setattr(S, "kill_group", lambda pid: seen.append(pid))
-    with pytest.raises(BrokenPipeError):
-        S.run_bounded(["synthetic-command"], tmp_path, 1, dict(os.environ), input="hello")
+    assert S.run_bounded(["synthetic-command"], tmp_path, 1, dict(os.environ), input="hello").returncode == -9
     assert seen == [123456789]
+
+
+# --- #3085: a hook that exits without reading its stdin keeps its exit code (git ignores unread hook input) ---------
+# More input than a pipe buffer holds makes the broken pipe certain, not a timing race (AOF1's 1 MiB reproduction).
+
+BIG = "x" * (1 << 20)
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_3085_a_child_that_never_reads_its_stdin_keeps_its_exit_code(tmp_path, code):
+    r = S.run_bounded([sys.executable, "-c", f"import sys; sys.exit({code})"], tmp_path, 60, dict(os.environ),
+                      input=BIG)
+    assert r.returncode == code
+
+
+def test_3085_a_child_that_reads_its_stdin_still_gets_all_of_it(tmp_path):
+    r = S.run_bounded([sys.executable, "-c", "import sys; print(len(sys.stdin.read()))"], tmp_path, 60,
+                      dict(os.environ), input=BIG)
+    assert r.returncode == 0 and r.stdout.strip() == str(len(BIG))
+
+
+def test_3085_a_broken_pipe_on_close_does_not_escape(tmp_path, monkeypatch):
+    seen = []
+
+    class Input:
+        def write(self, data):
+            pass
+
+        def close(self):
+            raise BrokenPipeError("synthetic flush to a closed child stdin")
+    monkeypatch.setattr(S.subprocess, "Popen", lambda *a, **k: _Process(None, Input()))
+    monkeypatch.setattr(S, "kill_group", lambda pid: seen.append(pid))
+    assert S.run_bounded(["synthetic-command"], tmp_path, 1, dict(os.environ), input="hello").returncode == -9
+    assert seen == [123456789]
+
+
+def test_3085_other_write_errors_still_escape_and_kill_the_group(tmp_path, monkeypatch):
+    seen = []
+
+    closed = []
+
+    class Input:
+        def write(self, data):
+            raise OSError("synthetic write failure that is not a broken pipe")
+
+        def close(self):
+            closed.append(True)
+    monkeypatch.setattr(S.subprocess, "Popen", lambda *a, **k: _Process(None, Input()))
+    monkeypatch.setattr(S, "kill_group", lambda pid: seen.append(pid))
+    with pytest.raises(OSError):
+        S.run_bounded(["synthetic-command"], tmp_path, 1, dict(os.environ), input="hello")
+    assert seen == [123456789] and closed == [True]   # review B3-1: the pipe is closed before the error escapes
 
 
 # --- E2i: ignore state (IGN, R1 clause 8; H-3, R1-T9) ---------------------------------------------------------------
@@ -1351,5 +1403,6 @@ def test_b183_1_no_kit_tool_reads_a_failed_git_query_as_an_answer():
     kit = Path(S.__file__).resolve().parent
     assert not [p.name for p in kit.glob("*.py") if '"--error-unmatch"' in p.read_text()]   # as a git argument
     arc = (kit / "after_run_check.py").read_text()
-    # E2i13 added H; Round 2 adds the executable-bit judgement through the same validated reader.
-    assert arc.count('CI.git_blob_at(root, "HEAD"') == 5
+    # E2i13 added H; Round 2 adds modes; A3 adds exact receiver post-images through the same validated reader.
+    # FWK-R031 (I158, F-G22-10): release_placed_producers; a failed read there admits nothing (the refusal stands).
+    assert arc.count('CI.git_blob_at(root, "HEAD"') == 7

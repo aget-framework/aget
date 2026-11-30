@@ -1,0 +1,12 @@
+{
+  "scripts/wind_down.py": [
+    {
+      "sha256": "1953be4fcd7b317fc98c71a77c993f5c30d82416840a00fd8e03ca118299b6cb",
+      "note": "framework-delivered v3.34 repair (verified denominator, skipped count, Markdown pending work); absorbed into canon at v3.38"
+    },
+    {
+      "sha256": "d333a55f122ba622cf30c80d13681076f0ec76d1b43ffc62697b8f3a1eaa371d",
+      "note": "framework-delivered v3.37.1 resolved-file wind_down unblock bridge; absorbed into canon at v3.38"
+    }
+  ]
+}
