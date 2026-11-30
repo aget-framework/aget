@@ -51,6 +51,7 @@ import release_target as R  # noqa: E402  (the kit's one release parameter; carr
 import copy_isolation as CI  # noqa: E402  (the one routine every copy the kit makes goes through)
 import result_binding as RBND  # noqa: E402  (R2: run log and result binding)
 import item_meaning as IM  # noqa: E402  (R3: one meaning table per classification)
+import receiver_adaptations as RA  # noqa: E402
 
 B1 = Path(__file__).resolve().parent
 _s = importlib.util.spec_from_file_location("rehearse_repair", B1 / "rehearse_repair.py")
@@ -152,6 +153,7 @@ def copy_write_paths(copy, r):
         paths.append("manifest.yaml")
     paths += [rel for rel in r.get("extra_carriers", []) if os.path.lexists(copy / rel)]
     paths += [x["path"] for x in r.get("renames", [])]
+    paths += [i["path"] for i in r.get("items", []) if i["op"] == "adaptation-apply"]
     if r.get("known_missing_ruling"):
         paths.append(r["known_missing_ruling"]["file"])
     return paths
@@ -161,6 +163,11 @@ def copy_write_refusals(copy, r):
     """R4 C2 for the rehearsal's own writes, before the apply runs: each path is a regular file with one name,
     through no link (destination_refusal, op write), and exists (each is read before it is written)."""
     out = []
+    for item in r.get("items", []):
+        if item["op"].startswith("adaptation-"):
+            why = RA.precondition(copy, item)
+            if why:
+                out.append(why)
     for rel in copy_write_paths(copy, r):
         why = CI.destination_refusal(copy, rel, "write")
         if why:
@@ -309,7 +316,8 @@ def blind_spot_report(r, s0, scratch):
     that commit is recorded beside it as corroboration where it has CI. The reference applies the CI exclusions that suite_at_commit.py finds;
     a copy failure the reference excludes is listed as excluded, not blind."""
     ref = SAC.run(r["location"], r["aget"], r["head"], r.get("suite_cmd"), r.get("sibling_reads") or [],
-                  work=SAC.WORK / "reference", hook=False)
+                  work=SAC.WORK / "reference", hook=False,
+                  **({"timeout": max(2400, r["suite_timeout"])} if r.get("suite_timeout") else {}))
     out = {"reference": {k: ref.get(k) for k in ("verdict", "sha", "summary", "failures", "why", "excluded")},
            "reference_ci": ci_on_commit(r["location"], r["head"])}
     if ref.get("verdict") not in ("PASS", "FAIL"):
@@ -378,6 +386,9 @@ def receiver_refusal(r):
         return f"receiver {name}: `known_missing_ruling` is not an object with `file`, `auditor` and `entries`"
     if r.get("suite_cmd") is not None and not isinstance(r.get("suite_cmd"), str):
         return f"receiver {name}: `suite_cmd` is not a string"
+    st = r.get("suite_timeout")
+    if st is not None and (isinstance(st, bool) or not isinstance(st, int) or st <= 0):
+        return f"receiver {name}: `suite_timeout` is not a positive whole number of seconds"
     return None
 
 
@@ -417,7 +428,7 @@ def rehearse(r, entry, scratch, ev_root):
         if refused:      # R4 C2/C7: before any suite or the apply, so nothing is written in the copy and nothing more runs there
             res["verdict"] = f"REFUSED: a path the rehearsal writes in the copy is not writable: {refused[0]}"
             return res
-    res["S0"] = RR.suite(copy, "S0_baseline", ev, r.get("suite_cmd"))
+    res["S0"] = RR.suite(copy, "S0_baseline", ev, r.get("suite_cmd"), r.get("suite_timeout"))
     res.update(blind_spot_report(r, res["S0"], scratch))
     code, out = apply_on_copy(entry, copy, ev)
     res["apply"] = {"exit": code, "out": out}
@@ -439,27 +450,30 @@ def rehearse(r, entry, scratch, ev_root):
         staged = set(CI.git_paths(copy, "diff", "--cached", "--name-only"))   # B158 finding 1
         res.update(still_ignored=still, staged=len(staged), unstaged_wanted=sorted(set(r["track_paths"]) - staged))
         res["committed_in_copy"] = commit_applied(copy, r)
-        res["S2"] = RR.suite(copy, "S2_after", ev, r.get("suite_cmd"))
+        res["S2"] = RR.suite(copy, "S2_after", ev, r.get("suite_cmd"), r.get("suite_timeout"))
         ok = not still and not res["unstaged_wanted"]
     else:
         bump_carriers(copy, r)
+        res["adaptations_emulated"] = RA.emulate(copy, r)
         if r.get("renames"):
             res["renames_emulated"] = emulate_renames(copy, r)
         km = emulate_known_missing(copy, r)
         if km is not None:
             res["known_missing_emulated"] = {"removed": km[0], "added": km[1]}
-        res["merges_left_to_receiver"] = [i["path"] for i in r["items"] if IM.meaning(i).edit]
+        res["merges_left_to_receiver"] = [i["path"] for i in r["items"] if IM.meaning(i).after_run == "authored_ids"
+                                           and IM.meaning(i).edit]
         res["committed_in_copy"] = commit_applied(copy, r)
-        res["S2"] = RR.suite(copy, "S2_after", ev, r.get("suite_cmd"))
-        res["post_mismatches"] = [o["path"] for o in entry["ops"] if o["op"] in ("write", "write-upstream",
+        res["S2"] = RR.suite(copy, "S2_after", ev, r.get("suite_cmd"), r.get("suite_timeout"))
+        res["post_mismatches"] = [o["path"] for o in entry["ops"] if o["op"] in ("write", "write-upstream", "write-delivered",
                                                                                  "replace-line")
                                   and RR.sha(copy / o["path"]) != o["post"]]
         ok = not res["post_mismatches"]
     base = set(res["S0"]["failures"])
+    res["adaptation_tests_missing"] = RA.execution_missing(r, res["S2"])
     res["S2_new"] = sorted(set(res["S2"]["failures"]) - base)
     if not (res["S0"]["ran"] and res["S2"]["ran"]):
         res["verdict"] = "INCONCLUSIVE: a suite did not run to a summary"
-    elif not ok or res["S2_new"]:
+    elif not ok or res["S2_new"] or res["adaptation_tests_missing"]:
         res["verdict"] = "FAIL"
     else:
         res["verdict"] = "PASS"

@@ -7,7 +7,8 @@ the last extension, if it has one). Keep --out outside those Agets' repositories
 the tool).
 
 Combines, per Aget, into the format the reviewed apply_protected.py reads:
-  - the protected ops from prepare_batch.py's list (write / write-upstream / noop / hold / replace-line / hold-line);
+  - the protected ops from prepare_batch.py's list
+    (write / write-upstream / write-delivered / noop / hold / replace-line / hold-line);
   - the unprotected payload the packet marks placed (prepare_launch.apply_list): `write` with the digest the packet
     records (of the release bytes; of the committed bytes its source names for a receiver-authored item);
     a listed Aget's path named in --resolved-file here instead gets the digest of the bytes read from its source;

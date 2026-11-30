@@ -32,7 +32,7 @@ def pair(tmp_path):
 def test_a_push_from_a_session_env_fails_and_reaches_nothing(tmp_path):
     """Fixture: a local-path remote (prefix "/"). The other six prefixes and the uncovered URL forms are not tested."""
     origin, work = pair(tmp_path)
-    r = git(work, "push", "-q", "origin", "HEAD:refs/heads/main", env=lb.session_env())
+    r = git(work, "push", "-q", "origin", "HEAD:refs/heads/main", env=lb.session_env(tmp_path))
     assert r.returncode != 0
     assert subprocess.run(["git", "-C", str(origin), "branch", "--list", "main"], capture_output=True,
                           text=True).stdout == ""
@@ -46,7 +46,7 @@ def test_the_same_push_without_it_succeeds(tmp_path):
 
 def test_session_env_drops_claudecode_and_keeps_commits_possible(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
-    env = lb.session_env()
+    env = lb.session_env(tmp_path)
     assert "CLAUDECODE" not in env
     _, work = pair(tmp_path)
     assert git(work, "commit", "-q", "--allow-empty", "-m", "d", env=env).returncode == 0

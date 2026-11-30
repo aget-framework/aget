@@ -134,7 +134,12 @@ def baseline_world(tmp_path, monkeypatch):
                                       "content": f"aget-kit-report: pytest {'e' * 32}\n1 passed in 0.01s"}]}}])
         return subprocess.CompletedProcess(cmd, 0, stream, "")
     monkeypatch.setattr(LB, "run_grouped", session)
-    r = {"aget": "a", "location": str(loc), "head": head, "settings": {"path": str(tmp_path / "s.json")},
+    # v3.38.0 F-G22-6 (changed, labelled): run_baseline derives the baseline's settings from the packet's file and
+    # checks its digest, so the fixture writes that file and records its digest, as prepare_launch does
+    (tmp_path / "s.json").write_text('{"hooks": {}}\n')
+    r = {"aget": "a", "location": str(loc), "head": head,
+         "settings": {"path": str(tmp_path / "s.json"),
+                      "sha256": hashlib.sha256((tmp_path / "s.json").read_bytes()).hexdigest()},
          "baseline_prompt": "b"}
     packet = {"packet_root": str(pr), "stage": str(pr / "stage"), "tools": "Bash", "deny": [], "baseline_cmd": suite}
     return LB, r, packet, pr
@@ -325,7 +330,7 @@ def test_r1_t13_a_session_cannot_push_to_a_relative_path(tmp_path):
     LB = load("launch_batch")
     loc, remote = member_with_remote(tmp_path)
     p = subprocess.run(["git", "-C", str(loc), "push", f"../{remote.name}", "HEAD:refs/heads/x"],
-                       capture_output=True, env=LB.session_env())
+                       capture_output=True, env=LB.session_env(tmp_path))
     assert p.returncode != 0 and refs(remote) == ""
 
 
@@ -513,7 +518,7 @@ def test_b151_1_session_protocol_admits_no_remote_helper(tmp_path):
                       "    elif line.startswith('list'): print('', flush=True)\n"
                       "    elif line.startswith('push '): print('ok ' + line.strip().split(':')[-1] + '\\n', flush=True)\n")
     helper.chmod(0o755)
-    env = {**LB.session_env(), "PATH": str(bin_) + os.pathsep + os.environ["PATH"],
+    env = {**LB.session_env(tmp_path), "PATH": str(bin_) + os.pathsep + os.environ["PATH"],
            "KIT_TEST_TRANSPORT_SENTINEL": str(sentinel)}
     p = _run_git(m, "push", "none::synthetic", "HEAD:refs/heads/main", env=env)
     assert not sentinel.exists() and p.returncode != 0, (p.returncode, p.stderr, sentinel.read_text()

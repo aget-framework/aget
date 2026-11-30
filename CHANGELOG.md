@@ -17,6 +17,69 @@ Items confirmed in-flight for a future release (latest released: **3.37.1**). Pe
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
 
+## [3.38.0] - 2026-11-30
+
+Previous release: v3.37.1 (retaining its zero-day release-age default). Supported upgrade routes: v3.37.1, v3.37.0, and v3.36.0 (one hop). The tag is cut only after a producer copy proof on real copies of the starting states passes; each receiving supervisor proves the upgrade again at adoption.
+
+### Changes by scope row
+
+- **A1**: Absorb the delivered verified denominator, skipped-check count and pending-work Markdown into canonical wind-down, retaining the v3.37 timeout and process-group cleanup. Include `checks_skipped` whenever the report supplies a skipped count, including zero.
+- **A2**: Recognize an exact, path-bound delivered version before authored-line classification (`scripts/migration_kit/delivered_versions.json` registers both the off-release v3.34 `scripts/wind_down.py` repair sha256 `1953be4fcd7b317fc98c71a77c993f5c30d82416840a00fd8e03ca118299b6cb` and the v3.37.1 resolved-file bridge `scripts/wind_down.py` sha256 `d333a55f122ba622cf30c80d13681076f0ec76d1b43ffc62697b8f3a1eaa371d`); edited neighbours remain held.
+- **A3**: Deliver one exact receiver-test adaptation for existing `subprocess.run` stubs; this is not general stub compatibility and preserves the A1 wind-down bytes.
+- **A4**: `specs/AGET_RELEASE_SPEC.md` v1.20.0 adds `CAP-REL-038` (Off-Release Delivery Closure) and `specs/AGET_MIGRATION_SPEC.md` v1.7.0 adds `CAP-MIG-020` (Delivered-Version Recognition), requiring off-release framework-delivered files at registered receivers to be recorded and either absorbed, retired, or explicitly deferred with target minor version and disposition.
+- **A5**: The tag is cut only after a producer copy proof on real copies of the starting states passes, with negative controls and an outside review. It is a release condition, not a shipped file.
+- **A6**: Behaviour-change disclosure (below).
+- **A7**: Check whether merged files adopted release changes, including repair-mode, HEAD and already-adopted baseline handling.
+- **A8**: Add the declared credential rule for member code on proof copies. Its limits are stated under Adoption notes.
+- **B1**: Restrict superseded-line exemptions to GitHub Actions pins after positional and token-substitution review fixes.
+- **B3**: Preserve the exit code of a hook that closes stdin early and close its stdin before another write error escapes.
+
+### Fixes found by the producer copy proof
+
+- **Wind-down**: a session start stored with a UTC offset no longer stops the wind-down with a `TypeError`; the duration is computed in a common time frame. One supervisor already carried this fix; the release now ships it. The A1 `scripts/wind_down.py` in core and all 13 templates is therefore sha256 `e8342db21bed9c89ad1f3d76780b46b0b633e8d0cc59ed045790dcbf9b97050d`; the digest `0c99742f9ea4aea951ca25f917bbb4c246cc517516490c1e21515a59d2be7169` of an earlier pre-release candidate does not apply.
+- **Migration kit**: batch sessions raise Claude Code's Bash output capture to 150000 characters and its default and maximum command timeout to 50 minutes (`BASH_MAX_OUTPUT_LENGTH`, `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`), so a long or slow suite run keeps the kit's report line. The report checks are unchanged: a longer output or run, a shorter timeout chosen for one call, or a managed output setting below the cap still reads INCONCLUSIVE.
+- **Migration kit**: a receiver's baseline session no longer runs the member's own session-end hooks, so a member's wind-down cannot write a session note into its tree while the baseline is recorded; the migration session still runs every hook, and the tree check is unchanged.
+- **Migration kit**: the kit's pytest report line is printed after pytest's short test summary, just before the count line, so a receiver whose run has many failing or erroring tests keeps it in the part of a long tool result a session shows; the report checks are unchanged.
+- **Migration kit**: the after-run check reads the session's suite run again on Claude Code 2.1.310. That version's transcripts also hold `api-request-blob` records, copies of each request's calls under the same tool ids, and the check counted every call twice and read every session INCONCLUSIVE. A copy is no longer counted as a call; it must copy a call recorded before it, with the same command, and two recorded calls with one id still refuse.
+- **Migration kit**: a merge session gets the configured source release's template text as the three-way base of each MERGE path, staged and sealed with the release bytes. Every line the release changed or added relative to that base takes the release's text, also where the member dropped or edited it (boilerplate, version stamps, workflow action pins); the member's other lines stay. A MERGE path whose release bytes equal the base needs no adoption, so the member's unchanged file is no longer read as the release not adopted. The base comes from the repository the release takes the path from, and a file that repository did not have at the previous release has an empty base, so its adoption is judged instead of read INCONCLUSIVE.
+- **Migration kit**: the MERGE instruction tells the session to keep its own comment lines, also beside a line the release replaces, and never to replace the whole file with the release's copy. A release's version of a line still replaces the member's edit of that line. The prompt also asks the session to run its full suite last (after any narrower run) and to search with the Grep and Read tools, so the after-run check can judge both.
+- **Migration kit**: a member's edit of a template-owned field the release changed no longer reads as a lost line, as the release's text replaces it: a version stamp (`**Version**:`, `# Version:`, a JSON `"version"`) and an action pin (tag or full SHA) of one action in one workflow job or step, each matched by identity and only where it occurs once in the previous release, the release and the member's file. Every other line of the member's stays required, including a comment beside a changed line, a line the release deleted, and a pin in a job the member added; the MERGE instruction says so for the last.
+- **Migration kit**: the lines of a delivered version registered for a path, found by digest in the member's own history, are the framework's delivery where they still stand unchanged since that delivery, not the member's own lines, so a merge that takes the release's version of them is not read as losing them. A `.json` file's release lines are compared without a trailing comma, so a value adopted as an object's last member counts as adopted.
+- **Migration kit**: the batch rehearsal's suite limit can be set per receiver (`--suite-timeout`), for a member whose full suite takes longer than the default 1,500 s; a run that hits the limit still reads as not complete, and its whole process group is killed, so no test worker outlives it.
+- **Migration kit**: a merge session's suite selection that differs from its approved baseline selection only by test producer files the release itself placed, with the release's bytes at HEAD and in the working tree, counts as the approved selection; a member-added or edited producer, or any other difference, still refuses.
+- **Migration kit**: `prepare_launch.py --attended-loss-review` (fresh packets only) captures a held merge item's pre-image, base and release bytes; the after-run check then lists every pre-image line the merge lost, in the working tree or HEAD, as a review row with an advisory class and its own accept line, and keeps the check failed. No class, stamp, pin or delivered version waives a row.
+- **Migration kit**: a held merge item's MERGE instruction names the release's template-owned pin lines, each action version (`uses: owner/action@ref`) and runner image (`runs-on:`) the release changed against the previous release, which the merge must carry: in the release's jobs and steps the release's line replaces the member's, and a job or step the member added keeps its own pins. The same instruction names every release line the after-run adoption check requires (each line the release changed or added against the previous release), so a merge that takes in a step the release added carries all of its lines. The after-run adoption check is unchanged.
+
+- **Migration kit**: The execution-hook refusal inherited from v3.36.0 is narrowed: an old-style, yield-only `pytest_runtest_protocol` hookwrapper whose surrounding calls match the kit's zero-argument or item-argument shape can now be proven, including this Aget's tracked-write guard. Other execution-hook implementations and new-style `wrapper=True` implementations remain refused. The helper calls are arbitrary Python; the retained witnesses do not authenticate evidence against hostile in-process code.
+
+- **Migration kit**: `batch_authority.py`, `record_authority.py`, `result_binding.py` and `push_batch.py` record and bind standalone principal `G2.2 ACCEPT-LOSS` authority receipts (`accepted_loss_receipts.jsonl`) on attended-loss-review packets when `after_run_check.py` failed solely on bucket-D byte-line losses (`D_loss_review` / `lost_member_lines`) and every lost-line row in that bound report has a verified standalone typed `ACCEPT-LOSS` prompt; unapproved rows, any other failure or inconclusive bucket, or unbound results still refuse.
+
+### Behaviour changes
+
+Plain-v3.37 Agets: after the upgrade, the wind-down health report's checks_total excludes skipped checks; they are reported separately as checks_skipped (scope row A6).
+
+### Not changed by this release
+
+- `scripts/capture_friction.py` is not updated by v3.38; keep your copy. A fix is planned for a later release.
+- Off-release `scripts/health_check.py` (`760f5f363e8e…`) and the 27 non-wind-down checks in receiver `tests/test_wave_repairs.py` are explicitly deferred to v3.39.0 under `CAP-REL-038-03`: canonical `scripts/health_check.py` does not yet emit `summary.skipped`, so `scripts/health_check.py` remains out of `scripts/migration_kit/delivered_versions.json` (`hold` — receiver copies stay untouched) while the A3 stub adaptation keeps receiver `tests/test_wave_repairs.py` green.
+- Three migration-kit defects published in `handoffs/CORRECTIONS_v3.37.0.md` section 2 are not fixed in this release: row 1 (the result census refuses the release's root `conftest.py`), row 2 (the B2 rehearsal does not perform merges) and row 4 (the merge session has no permitted route to a blob id). The workarounds in that table still apply.
+- Mission v2 Slice A is deferred to v3.39. The formal session vocabulary and statement layer is not in this release.
+
+### Adoption notes
+
+- Runtime qualification (F4): tested on Python 3.14 / pytest 9.0.2 / Pluggy 1.6.0. Python 3.12–3.13 are unverified locally; a source/code mismatch fails closed as INCONCLUSIVE. On Python 3.10–3.11 the test-body witness is unavailable and the exception is inert. Older pytest/Pluggy combinations are unqualified; the `HookImpl.wrapper` assumption can lose the named refusal reason on Pluggy <1.1, while the consumer still refuses an unfinished report.
+- Known limit (O1, pre-existing at F9; plausible from source, not reproduced): the census counts an item as run from its setup event and does not require a call event after passed setup. `--setup-only`, or code that removes a failing call report, can therefore omit test bodies or failures while a run reads complete. A kit PASS alone does not establish that every setup-passed item had a call phase. This re-freeze discloses the gap and does not repair it.
+
+- Each receiving supervisor proves the upgrade on its own copies at adoption. Producer evidence never counts as receiver acceptance.
+- Proof containment (A8) assumes a cooperative receiver. Evidence forged by hostile member code is outside it and is recorded as an A8 limit; the A8 rule is environment-level, not an operating-system sandbox.
+- Members whose CI workflow differs from the template's on Python 3.13 or on the `fail-fast` setting get a one-line fix through their supervisor.
+- A member that sets its own wind-down timeout keeps it only if its launch sets `AGET_WIND_DOWN_HEALTH_TIMEOUT`.
+- One member's version declaration needs a fix before adoption; the fix is routed through its supervisor.
+- One legacy analyzer Aget is exempt from v3.38; its upgrade route is planned separately, and the adoption count excludes it.
+- Issue review before the lock demoted five candidate items and added none to this release. Two kit after-run check defects remain open: a receipt heading containing "attempt", and a denied call's result written before the call, each make the check read INCONCLUSIVE. Both are in the backlog; the second is a named stop cause for the producer copy proof.
+
+Scope-lock provenance: the release scope was locked on 2026-10-24.
+
 ## [3.37.1] - 2026-11-04
 
 Patch on v3.37.0. Previous release: v3.37.0. Prepared files do not establish publication or receiver acceptance.

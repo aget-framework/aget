@@ -16,6 +16,8 @@ are often untracked (gh#1569); the `AGENTS.md` version line is classified when `
                 untouched copy) -> written; nothing receiver-authored is lost. A file whose every line some upstream
                 version holds, but which equals none of them (lines deleted, reordered, re-indented or repeated), is
                 `hold` with 0 authored lines: the difference may be the receiver's own
+  write-delivered  byte for byte a delivered version registered for this same path in delivered_versions.json
+                -> written with the release bytes, even when the delivery's lines are absent from upstream tags
   noop          already identical to the template's bytes and executable bit at the target release tag; AGENTS.md:
                 that release's version line is present and the earlier release's is absent
   hold          has authored lines (in no upstream release version). Never overwritten; listed, with the count,
@@ -39,6 +41,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -55,6 +58,50 @@ _s.loader.exec_module(L)
 OLD, NEW = R.FROM, R.TO
 VERSION_LINE = "@aget-version: {}"
 UPSTREAM = {}
+
+
+def load_delivered_versions(registry=None):
+    """Read and validate the path-bound delivery registry. An unreadable or malformed registry is an error."""
+    registry = Path(registry) if registry is not None else HERE / "delivered_versions.json"
+
+    def refuse(reason):
+        raise ValueError(f"delivered versions registry {registry}: {reason}")
+
+    def unique_object(pairs):
+        out = {}
+        for key, value in pairs:
+            if key in out:
+                refuse(f"duplicate key {key!r}")
+            out[key] = value
+        return out
+
+    try:
+        doc = json.loads(registry.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        refuse(f"cannot read JSON: {exc}")
+    if not isinstance(doc, dict):
+        refuse("expected an object mapping repository-relative paths to entry lists")
+    for path, entries in doc.items():
+        if (not path or path.startswith("/") or "\\" in path or "\0" in path
+                or any(part in ("", ".", "..") for part in path.split("/"))):
+            refuse(f"invalid path {path!r}: expected a relative POSIX file path with no '..'")
+        if not isinstance(entries, list):
+            refuse(f"{path}: expected a list of entries")
+        for index, entry in enumerate(entries):
+            label = f"{path} entry {index}"
+            if not isinstance(entry, dict):
+                refuse(f"{label}: expected an entry object")
+            if set(entry) != {"sha256", "note"}:
+                refuse(f"{label}: expected exactly the keys 'sha256' and 'note'; got {sorted(entry)}")
+            digest, note = entry["sha256"], entry["note"]
+            if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                refuse(f"{label}: sha256 must be exactly 64 lowercase hexadecimal characters")
+            if not isinstance(note, str) or not note.strip() or note.splitlines() != [note]:
+                refuse(f"{label}: note must be one nonempty line")
+    return doc
+
+
+DELIVERED_VERSIONS = load_delivered_versions()
 
 
 def protected(path):
@@ -82,16 +129,21 @@ class UpstreamLines(set):
         self.digests = set(digests)
 
 
-def classify_file(current, old, new, upstream_lines=None):
+def classify_file(current, old, new, upstream_lines=None, *, path=None):
     """(op, authored_line_count). A line is AUTHORED only if no upstream release version of this path holds it (the
     pilot baselines' definition). `write-upstream` only when the file is byte for byte one upstream release version
     (its SHA-256 is in `upstream_lines.digests`): replacing it loses nothing. A file with 0 authored lines that equals
     no upstream version (lines deleted, reordered, re-indented or repeated) is `hold` with 0: the line set cannot
-    tell the receiver's own change from an older copy."""
+    tell the receiver's own change from an older copy. After noop/write, a full digest registered for `path` is
+    `write-delivered`, before authored-line checks. With no path, delivered recognition is disabled."""
     if current is not None and new is not None and current == new:
         return "noop", 0
     if current is None or (old is not None and current == old):
         return "write", 0
+    if path is not None:
+        digest = sha_bytes(current)
+        if any(digest == entry["sha256"] for entry in DELIVERED_VERSIONS.get(path, ())):
+            return "write-delivered", 0
     if upstream_lines is None:
         return "hold", None
     authored = [ln for ln in current.decode("utf-8", "replace").splitlines()
@@ -160,15 +212,15 @@ def prepare(name, loc):
                                  "why": f"no {R.TO_TAG} source in the template"})
             continue
         new, release_mode = release
-        op, authored = classify_file(cur, old, new)
+        op, authored = classify_file(cur, old, new, path=path)
         # Equal bytes with a different executable bit are a protected write, not a noop.
         if op == "noop" and (0o755 if f.stat().st_mode & 0o100 else 0o644) != release_mode:
             op = "write"
         if op == "hold":
-            op, authored = classify_file(cur, old, new, UPSTREAM.setdefault(path, upstream_line_set(path)))
+            op, authored = classify_file(cur, old, new, UPSTREAM.setdefault(path, upstream_line_set(path)), path=path)
         tracked = CI.git_tracked(loc, path)   # B166 finding 2; B183 finding 1: a failed read raises, never "untracked"
         o = {"path": path, "op": op, "tracked": tracked, "pre": sha_bytes(cur),
-             "post": sha_bytes(new) if op in ("write", "write-upstream", "noop") else sha_bytes(cur),
+             "post": sha_bytes(new) if op in ("write", "write-upstream", "write-delivered", "noop") else sha_bytes(cur),
              "authored_lines": authored, "source": f"{tpl}@{R.TO_TAG}:{path}", "source_sha256": sha_bytes(new),
              "release_mode": release_mode}
         if op == "hold":
@@ -208,7 +260,8 @@ def main():
     for e in doc["agets"]:
         ops = [o["op"] for o in e["ops"]]
         print(f"{e['aget']:34s} {e.get('template') or '-':26s} " +
-              " ".join(f"{k} {ops.count(k)}" for k in ("write", "write-upstream", "noop", "hold", "replace-line", "hold-line")
+              " ".join(f"{k} {ops.count(k)}" for k in ("write", "write-upstream", "write-delivered", "noop", "hold",
+                                                     "replace-line", "hold-line")
                        if ops.count(k))
               + (f"  BLOCKED: {e['blocked']}" if e.get("blocked") else "") + f"  CLAUDE.md {e.get('claude_md')}")
     return 0

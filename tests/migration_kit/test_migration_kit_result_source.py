@@ -97,8 +97,11 @@ def test_b185_1_baseline_and_f_read_the_full_native_id_when_pytest_omits_the_mes
     monkeypatch.setattr(LB, "run_grouped", session)
     pr = tmp_path / "packet-root"
     (pr / "baselines/a").mkdir(parents=True)
+    # v3.38.0 F-G22-6 (changed, labelled): the baseline's settings are derived from the packet's file, digest-checked
+    (tmp_path / "settings.json").write_text('{"hooks": {}}\n')
     r = {"aget": "a", "location": str(root), "head": g(root, "rev-parse", "HEAD"), "baseline_prompt": "synthetic",
-         "suite_cmd": PYTEST, "settings": {"path": str(tmp_path / "settings.json")}}
+         "suite_cmd": PYTEST, "settings": {"path": str(tmp_path / "settings.json"), "sha256": __import__(
+             "hashlib").sha256((tmp_path / "settings.json").read_bytes()).hexdigest()}}
     rec = LB.run_baseline(r, {"packet_root": str(pr), "baseline_cmd": PYTEST, "tools": [], "deny": []},
                           tmp_path / "evidence", tmp_path / "stage")
     assert rec["verdict"] == "RECORDED" and rec["failures"] == [prefix + " - alpha"], rec

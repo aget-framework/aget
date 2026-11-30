@@ -1,0 +1,8 @@
+# Receiver-adaptation fixtures are snippet text the migration kit's tests read byte for byte (A3), not
+# importable modules: their free names are intentional (v3.38.0 public CI lint, 13 x F821). Kept here, not in the
+# root ruff.toml, whose sha256 the published handoffs/V334_PAYLOAD_MANIFEST_corrected.json pins
+# (tests/test_corrected_manifest_matches_tree.py).
+extend = "../../../ruff.toml"
+
+[lint.per-file-ignores]
+"receiver_adaptations/*.py" = ["F821"]

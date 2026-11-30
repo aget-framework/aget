@@ -53,8 +53,8 @@ def test_inherited_git_location_variables_cannot_reach_a_victim_repository(tmp_p
                GIT_ALTERNATE_OBJECT_DIRECTORIES=str(git_dir / "objects"), GIT_NAMESPACE="victim",
                GIT_PREFIX="", GIT_CONFIG=str(git_dir / "config"))
     env[MARKER_VAR] = str(marker)
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", PROBE],
-                       cwd=ROOT, env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(ROOT),
+                        str(ROOT / PROBE)], cwd=tmp_path, env=env, capture_output=True, text=True)
     after = (git_dir / "config").read_bytes()
     assert after == before, "the child suite wrote into the victim repository's config:\n" + after.decode()
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
@@ -107,8 +107,9 @@ def test_git_in_a_non_repository_scratch_folder_cannot_reach_an_enclosing_reposi
     env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "GIT_CEILING_DIRECTORIES")}
     env.update(TMPDIR=str(inner_tmp))
     env[MARKER_VAR] = str(marker)
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp",
-                        str(inner_tmp / "basetemp"), DISCOVERY_PROBE], cwd=ROOT, env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(ROOT), "--basetemp",
+                        str(inner_tmp / "basetemp"), str(ROOT / DISCOVERY_PROBE)], cwd=tmp_path, env=env, capture_output=True,
+                       text=True)
     count = subprocess.run(["git", "-C", str(outer), "rev-list", "--all", "--count"],
                            capture_output=True, text=True, check=True).stdout.strip()
     assert count == "1", f"a scratch-folder commit landed in the enclosing repository ({count} commits)"

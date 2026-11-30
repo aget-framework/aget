@@ -9,7 +9,8 @@ the tool).
 For each receiver:
   - classifies every UNPROTECTED payload path, except the version carriers (.aget/version.json, manifest.yaml,
     README.md, CHANGELOG.md: skipped, not classified, not placed), against its working tree, as prepare_batch.py does
-    for the protected ones: write / write-upstream (byte for byte an upstream version) / noop / hold (the receiver's
+    for the protected ones: write / write-upstream (byte for byte an upstream version) / write-delivered (an exact
+    version registered for the same path in delivered_versions.json) / noop / hold (the receiver's
     own lines or changes: merge, keep them) / unsafe (the path is or goes through a symbolic link: left, not
     migrated) / delete / hold-delete;
   - SOURCES each path from the release: the correction-row-4 paths (`wave_readiness.CORRECTION_ROW_4`) from the CORE
@@ -24,8 +25,8 @@ For each receiver:
   - stages the release bytes and documents in one folder under the packet base (the tool does not make
     the folder read-only and does not check that git ignores it; the settings files and, later, launch_batch.py's
     baselines are written there too);
-  - gives each write / write-upstream item a DECLARED EXACT command (`cp -f <staged> <path>`) that a migrating or repair
-    prompt tells the member to run, and the prompt tells the member not to re-type the file (batch 1's re-typed test
+  - gives each write / write-upstream / write-delivered item a DECLARED EXACT command (`cp -f <staged> <path>`) that
+    the migrating or repair prompt tells the member to run, and tells the member not to re-type the file (batch 1's re-typed test
     lost its trailing whitespace at three receivers). With --placed-by-apply the copy command is removed: the item is
     marked as placed by the principal's apply_protected.py and the prompt gives a hash command only (this tool does
     not check that the files were placed). A --resolved-file item that had no copy command (a hold, for one) gets
@@ -49,6 +50,9 @@ Usage (repository root):
 import argparse
 import sys
 import datetime as dt
+import difflib
+import fnmatch
+import hashlib
 import importlib.util
 import json
 import os
@@ -63,6 +67,8 @@ import result_binding as RBND  # noqa: E402  (R2: receipt path and terminals, on
 import item_meaning as IM  # noqa: E402  (R3: one meaning table per classification)
 import copy_isolation as CI  # noqa: E402  (destination_refusal: a write never goes through a link)
 import place_file as PF  # noqa: E402  (E2i15: the one no-follow working-tree reader)
+import receiver_adaptations as RA  # noqa: E402
+import lost_line_review as LLR  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -84,6 +90,8 @@ CORE_DOCS = [f"handoffs/RELEASE_HANDOFF_{R.TO_TAG}.md", f"handoffs/REMOTE_MIGRAT
              f"DEPLOYMENT_SPEC_{R.TO_TAG}.yaml"]
 CARRIERS = [".aget/version.json", "manifest.yaml"]
 ALLOWED_BASH = ["git add", "git commit", "git rm", "python3 -m pytest"]
+SUITE_TIMEOUT_MAX = 6 * 3600   # a per-receiver V3.6 suite limit (FWK-R031): at most six hours
+ATTENDED_LOSS_REVIEW = False  # FWK-R034 prototype, explicitly selected for the hold round
 
 
 def packet_base(out):
@@ -106,6 +114,7 @@ QUOTED_PATH = re.compile(r"['\"]((?:[\w.-]+/)*[\w.-]+\." + EXT + r")['\"]")
 JOINED = re.compile(r"(?:['\"][\w.-]+['\"]\s*/\s*)+['\"][\w.-]+\." + EXT + r"['\"]")
 SEGMENT = re.compile(r"['\"]([\w.-]+)['\"]")
 IMPORT = re.compile(r"^\s*(?:import|from)\s+([A-Za-z_]\w*)", re.M)
+PIN = re.compile(r"^((?:-\s+)?uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@(v?\d+(?:\.\d+)*)$")
 NEVER_CLOSURE = set(W.VERSION_FILES) | {"CLAUDE.md"}
 
 
@@ -130,6 +139,31 @@ def stage(src_repo, path):
     data, mode = source
     CI.contained_write(STAGE, f"{src_repo.name}/{path}", data, mode=mode)  # bytes and executable bit from release
     return STAGE / src_repo.name / path, P.sha_bytes(data)
+
+
+def previous_release_bytes(src_repo, tpl_repo, path, old):
+    """F-G22-19 (FWK-R030, I152): (bytes, repository) of a MERGE path at the previous release, the three-way base.
+    `old` is the template's, used when present (unchanged). Otherwise the template did not deliver the path at the
+    previous release, so this is a FIRST delivery to the member: the base is EMPTY and every release line is required
+    (round 8: tests/conftest.py for members from 3.36.0; the core-sourced tests/test_close_authorization_guard.py).
+    The source repository's own history is NOT used as the base: it does not show the member ever received the file,
+    and an equal base would waive the adoption (Codex Second_Opinion fwkr030_so1b, BLOCKER). The source repository's
+    previous-release tag must exist; (None, None) when it does not (not read, never guessed)."""
+    if old is not None:
+        return old, tpl_repo
+    if CI.read_git(src_repo, "rev-parse", "-q", "--verify", f"{R.FROM_TAG}^{{commit}}").returncode != 0:
+        return None, None          # no previous-release tag there: not read, never guessed
+    return b"", src_repo
+
+
+def stage_base(tpl_repo, path, data):
+    """I152: copy the previous release's template bytes of a MERGE path into the stage (sealed with it) as the
+    session's three-way base; return (staged path, digest). Raises ValueError with no stage folder."""
+    if STAGE is None:
+        raise ValueError(f"{path}: no stage folder to hold the merge base")
+    rel = f"base-{R.FROM_TAG}/{tpl_repo.name}/{path}"
+    CI.contained_write(STAGE, rel, data)
+    return STAGE / rel, P.sha_bytes(data)
 
 
 def references(path, text):
@@ -169,6 +203,328 @@ def closure(payload, tpl_repo, core):
     return found
 
 
+def superseded_occurrences(old, current, new, upstream_lines, exclude=()):
+    """Authored-id indices superseded by non-decreasing GitHub Actions pins in the release.
+
+    Blank lines cannot anchor either diff. One-to-one replacements require an old pin
+    with the same exact prefix as the receiver and release pins.
+    Unequal receiver blocks pair only with an exact old-range and output-length release match;
+    those pairs require matching receiver and release pin prefixes, without an old-line condition.
+    """
+    lines = [[ln.strip() for ln in (data or b"").decode("utf-8", "replace").splitlines()]
+             for data in (old, current, new)]
+    positions = [[pos for pos, line in enumerate(version) if line] for version in lines]
+    before, receiver, release = ([version[pos] for pos in kept]
+                                 for version, kept in zip(lines, positions))
+    # Match item_meaning.authored_ids exactly, including repeated identities and excluding blank/upstream lines.
+    authored_positions = {pos: idx for idx, pos in enumerate(   # `exclude`: delivered lines (F-G22-14)
+        pos for pos in positions[1] if lines[1][pos] not in upstream_lines and pos not in exclude)}
+
+    def pin(line):
+        match = PIN.fullmatch(line)
+        if match:
+            return match[1], tuple(int(part) for part in match[2].lstrip("v").split("."))
+        return None
+
+    release_pairs = {}
+    release_replacements = {}
+    for op, a, b, c, d in difflib.SequenceMatcher(None, before, release, autojunk=False).get_opcodes():
+        if op == "replace":
+            release_replacements[a, b] = (c, d)
+            if b - a == d - c:
+                release_pairs.update(zip(range(a, b), range(c, d)))
+
+    superseded = []
+    for op, a, b, c, d in difflib.SequenceMatcher(None, before, receiver, autojunk=False).get_opcodes():
+        if op != "replace":
+            continue
+        if b - a == d - c:
+            for u, r in zip(range(a, b), range(c, d)):
+                pos = positions[1][r]
+                if pos not in authored_positions or u not in release_pairs:
+                    continue
+                old_pin, receiver_pin, release_pin = map(
+                    pin, (before[u], receiver[r], release[release_pairs[u]]))
+                if (old_pin is not None and receiver_pin is not None and release_pin is not None
+                        and old_pin[0] == receiver_pin[0] == release_pin[0]
+                        and release_pin[1] >= receiver_pin[1]):
+                    superseded.append(authored_positions[pos])
+        elif (a, b) in release_replacements:
+            c2, d2 = release_replacements[a, b]
+            if d2 - c2 != d - c:
+                continue
+            for r, n in zip(range(c, d), range(c2, d2)):
+                pos = positions[1][r]
+                if pos not in authored_positions:
+                    continue
+                receiver_pin, release_pin = map(pin, (receiver[r], release[n]))
+                if (receiver_pin is not None and release_pin is not None
+                        and receiver_pin[0] == release_pin[0]
+                        and release_pin[1] >= receiver_pin[1]):
+                    superseded.append(authored_positions[pos])
+    return sorted(superseded)
+
+
+# F-G22-15 (FWK-R031; I152, I114, I151): the release's text replaces a member's edit of a TEMPLATE-OWNED FIELD, matched
+# by identity, never by similarity. Three confined Codex reviews (fwkr031_so1..so3) showed that pairing a member's
+# general edit with a base line by similarity can be made to waive a line the member wrote, whatever structural guard
+# is added. A member's general own-edit therefore stays required here (the proof's own I114 criterion, b2_i114, judges
+# that case); only these fields are waived, each only where the occurrence is unambiguous:
+#   * a version stamp: the whole line is one version field (`**Version**: x.y.z`, `# Version: x.y.z`,
+#     `"version": "x.y.z",`, `version = x.y.z`) among the file's first STAMP_HEAD non-blank lines, at the top level or
+#     the root JSON object, and the only stamp-shaped line (formatting normalized) in the base, the release and the
+#     member's file;
+#   * an action pin (`uses: owner/action@ref`, tag or full SHA, whitespace normalized) inside one enclosing block
+#     (`_paths`: a workflow job or named step), where its action occurs once there in the base, the release and the
+#     member's file, and the pin has the same place in a block of the same size in the base and the member's file
+#     (for a `- uses:` step, among all the job's steps); any `uses:` line in the member's file that is not a canonical pin line (flow style, a
+#     quoted value) leaves every pin of that file required.
+# The release must have changed the field (its line differs from the base's). A member line the release itself holds,
+# a comment that is no stamp, and the delivered lines (`exclude`) are never waived. Residual (decision owed, see
+# G2.2_RF8_REHEARSAL.md): a member that replaces a template step and adds another step of the same action at the same
+# ordinal is indistinguishable here from one that edited the step's pin.
+CANON_PIN = re.compile(r"^(?:-\s+)?uses:\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)(?:\s+#\s*v?\d+(?:\.\d+)*)?$")
+ANY_USES = re.compile(r"(?<![A-Za-z0-9_-])uses\s*:")
+STAMP = re.compile(r"(?i)(?:\*\*version\*\*\s*:|#\s*version\s*:|\"version\"\s*:|version\s*[:=])\s*"
+                   r"[\"']?v?\d+\.\d+\.\d+[\"']?\s*,?")
+STAMP_NUMBER = re.compile(r"v?\d+\.\d+\.\d+")
+STAMP_HEAD = 20
+
+
+def _pinned_action(line):
+    """The `owner/action` of a canonical action pin line (tag or full SHA, any whitespace after `uses:`), else None."""
+    m = CANON_PIN.fullmatch(line)
+    return m[1] if m else None
+
+
+# r9stop:R1 (principal; G2.2 round 9 cause, G2.2_RESULT_r9.md section 5): GITHUB's and ITCONSULT's merge
+# sessions kept their own `.github/workflows/ci.yml` text and did not carry the release's action versions and runner
+# image, so the after-run check read the release not adopted. A held MERGE item names those template-owned pin lines:
+# an action reference (`uses: owner/action@ref`) or a runner image (`runs-on: ...`) the release changed or added
+# relative to the staged base. The after-run check is unchanged; it already requires them.
+RELEASE_PIN = re.compile(r"^(?:-\s+)?(?:uses:\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@\S+(?:\s+#.*)?|runs-on:\s*\S.*)$")
+
+
+def release_pin_lines(old, new):
+    """The release's template-owned pin lines a merge must carry: each stripped line of `new` that is an action
+    reference or a runner image and that `old` (the staged base) does not hold, once each, in release order. A pin
+    the release did not change and any line of the member's are never named."""
+    before = {ln.strip() for ln in old.decode("utf-8", "replace").splitlines()}
+    out = []
+    for ln in new.decode("utf-8", "replace").splitlines():
+        body = ln.strip()
+        if body not in before and body not in out and RELEASE_PIN.fullmatch(body):
+            out.append(body)
+    return out
+
+
+# refreeze9:R2 (principal, FWK-R040; FWK-R039 PART1_KIT_FIX.md residual): round 9's GITHUB merge lacked 7 release
+# lines of `ci.yml` and only one was a pin, so naming the pins (r9stop:R1) left the release's pip-cache step and its
+# `bandit` line unnamed. A held MERGE item names every release line the after-run check requires (`release_ids`).
+def release_required_lines(new, before, json_form=False):
+    """The release lines whose identities are the item's `release_ids`: each stripped non-blank line of `new` that
+    `before` (the staged base's lines, in the same form) does not hold, once each, in release order. With json_form
+    a line is compared and named with one trailing comma removed, as json_line_ids hashes it."""
+    out, seen = [], set()
+    for ln in new.decode("utf-8", "replace").splitlines():
+        body = ln.strip().removesuffix(",").rstrip() if json_form else ln.strip()
+        if body and body not in before and body not in seen:
+            seen.add(body)
+            out.append(body)
+    return out
+
+
+def _paths(raw):
+    """For each line of `raw` (unstripped text lines), its enclosing block: the stripped text of the nearest preceding
+    non-blank, non-comment line of smaller indentation, recursively. Comment lines neither open nor close a block
+    (Codex fwkr031_so2 MINOR: a dedented comment must not change the path)."""
+    out, stack = [], []          # stack of (indent, text)
+    for ln in raw:
+        body = ln.strip()
+        if not body:
+            out.append(None)
+            continue
+        if body.startswith("#"):
+            out.append(tuple(t for _, t in stack))
+            continue
+        indent = len(ln.expandtabs(8)) - len(ln.expandtabs(8).lstrip())
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        out.append(tuple(t for _, t in stack))
+        stack.append((indent, body))
+    return out
+
+
+def _fields(raw):
+    """{key: [line index]} for the template-owned fields of one file version, and whether its pins are canonical."""
+    paths = _paths(raw)
+    nonblank = [k for k, ln in enumerate(raw) if ln.strip()]
+    head = set(nonblank[:STAMP_HEAD])
+    rows, block_pins = {}, {}
+    canonical = True
+    for k, ln in enumerate(raw):
+        body = ln.strip()
+        if not body:
+            continue
+        if STAMP.fullmatch(body):
+            if k in head and paths[k] in ((), ("{",)):
+                rows.setdefault(("stamp",), []).append(k)
+            else:
+                rows.setdefault(("stamp-elsewhere",), []).append(k)
+            continue
+        if body.startswith("#"):
+            continue
+        action = _pinned_action(body)
+        if action is not None:
+            block_pins.setdefault(paths[k], []).append((k, action))
+        elif ANY_USES.search(body):
+            canonical = False
+    items = {}                   # path -> its list-item lines ("- ..."), pins or not: a workflow job's steps
+    for k, ln in enumerate(raw):
+        if ln.strip().startswith("- ") and paths[k] is not None:
+            items.setdefault(paths[k], []).append(k)
+    for path, pins in block_pins.items():
+        for ordinal, (k, action) in enumerate(pins):
+            rows.setdefault(("pin", action, path), []).append(k)
+            # a list-item pin's place among ALL the block's items (a step replaced and another added changes the
+            # count: Codex fwkr031_so3 MAJOR 2); a pin inside a named step, its place among that step's pins
+            seq = items.get(path, []) if raw[k].strip().startswith("- ") else [x for x, _ in pins]
+            rows.setdefault(("pin-at", path, seq.index(k), len(seq)), []).append(k)
+    return rows, canonical
+
+
+def release_superseded_occurrences(base, current, new, upstream_lines, exclude=()):
+    """Authored-id indices of member lines that are a template-owned field the release changed (I152), each an
+    unambiguous occurrence; see the block comment above."""
+    raws = [(data or b"").decode("utf-8", "replace").splitlines() for data in (base, current, new)]
+    (b_rows, _), (m_rows, m_canonical), (r_rows, _) = (_fields(raw) for raw in raws)
+    lines = [[ln.strip() for ln in raw] for raw in raws]
+    release_set = {ln for ln in lines[2] if ln}
+    authored = {pos: idx for idx, pos in enumerate(
+        pos for pos, ln in enumerate(lines[1]) if ln and ln not in upstream_lines and pos not in exclude)}
+
+    def one(rows, key):
+        hit = rows.get(key, [])
+        return hit[0] if len(hit) == 1 else None
+
+    out = []
+    stamp = [one(x, ("stamp",)) for x in (b_rows, m_rows, r_rows)]
+    if None not in stamp and not any(x.get(("stamp-elsewhere",)) for x in (b_rows, m_rows, r_rows)):
+        cands = [(("stamp",), stamp)]
+    else:
+        cands = []
+    if m_canonical:
+        for key in m_rows:
+            if key[0] != "pin":
+                continue
+            ks = [one(x, key) for x in (b_rows, m_rows, r_rows)]
+            if None in ks:
+                continue
+            path = key[2]
+            at_b = [k2[2:] for k2, v in b_rows.items() if k2[0] == "pin-at" and k2[1] == path and ks[0] in v]
+            at_m = [k2[2:] for k2, v in m_rows.items() if k2[0] == "pin-at" and k2[1] == path and ks[1] in v]
+            if at_b and at_b == at_m:          # the same place in a block of the same size
+                cands.append((key, ks))
+    for _, (b, m, r) in cands:
+        b_line, m_line, r_line = lines[0][b], lines[1][m], lines[2][r]
+        if r_line != b_line and m_line != b_line and m_line not in release_set and m in authored:
+            out.append(authored[m])
+    return sorted(out)
+
+
+def delivered_positions(loc, path, current):
+    """F-G22-14 (FWK-R031; I114): line indices of `current` (its splitlines) that are a registered delivered version's
+    lines (delivered_versions.json) still standing as delivered. The delivery is the OLDEST version in the member's
+    first-parent HEAD history whose bytes have a registered digest (a later byte-identical snapshot is a restoration,
+    not a delivery: Codex fwkr031_so3 MAJOR 4); each line is followed through every later version by equal diff blocks
+    whose enclosing block occurrence also continues (its parent line maps to the parent's continuation: Codex
+    fwkr031_so3 MAJOR 5). A line changed, deleted and re-added, or added later is the member's. Fails closed (nothing
+    delivered) on an unreadable version, or when commits off the first-parent chain touched the path after the
+    delivery (a side branch's changes are invisible to this walk)."""
+    want = {e["sha256"] for e in P.DELIVERED_VERSIONS.get(path, ())}
+    if not want or current is None:
+        return set()
+    log = CI.read_git(loc, "log", "--first-parent", "--format=%H", "HEAD", "--", path, text=True)
+    revs = log.stdout.split() if log.returncode == 0 else []          # newest first
+    chain, anchor = [], None
+    for k, rev in enumerate(revs):
+        try:
+            data = CI.git_blob_at(loc, rev, path)
+        except CI.InspectionFailed:
+            return set()
+        if data is None:
+            break                # the path did not exist there: a delivery before this is not continuous
+        chain.append((rev, data))
+        if P.sha_bytes(data) in want:
+            anchor = len(chain) - 1          # keep walking: the oldest registered version is the delivery
+    if anchor is None:
+        return set()
+    chain = chain[:anchor + 1]
+    every = CI.read_git(loc, "log", "--format=%H", f"{chain[-1][0]}..HEAD", "--", path, text=True)
+    if every.returncode != 0 or set(every.stdout.split()) - {rev for rev, _ in chain}:
+        return set()
+    versions = [data for _, data in reversed(chain)] + [current]          # delivered first, the working copy last
+
+    def nonblank(data):
+        raw = data.decode("utf-8", "replace").splitlines()
+        pos = [k for k, ln in enumerate(raw) if ln.strip()]
+        text = [raw[k].strip() for k in pos]
+        parent, stack = [], []
+        for n, k in enumerate(pos):
+            ln = raw[k]
+            if text[n].startswith("#"):
+                parent.append(stack[-1][1] if stack else None)
+                continue
+            indent = len(ln.expandtabs(8)) - len(ln.expandtabs(8).lstrip())
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            parent.append(stack[-1][1] if stack else None)
+            stack.append((indent, n))
+        return pos, text, parent
+
+    pos, text, parent = nonblank(versions[0])
+    alive = {n: n for n in range(len(pos))}           # current index -> itself (identity at the delivery)
+    for data in versions[1:]:
+        npos, ntext, nparent = nonblank(data)
+        mapping = {}
+        for op, a, b, c, d in difflib.SequenceMatcher(None, text, ntext, autojunk=False).get_opcodes():
+            if op == "equal":
+                mapping.update({a + n: c + n for n in range(b - a)})
+        nxt = {}
+        for old_n in sorted(alive):
+            new_n = mapping.get(old_n)
+            if new_n is None:
+                continue
+            op_, np_ = parent[old_n], nparent[new_n]
+            if (op_ is None) != (np_ is None) or (op_ is not None and (op_ not in alive or mapping.get(op_) != np_)):
+                continue
+            nxt[new_n] = new_n
+        pos, text, parent, alive = npos, ntext, nparent, nxt
+    return {pos[n] for n in alive}
+
+
+def authored_ids_excluding(current, upstream_lines, exclude):
+    """item_meaning.authored_ids without the line indices in `exclude` (delivered lines), same hashing and order."""
+    if current is None:
+        return []
+    return [hashlib.sha256(ln.strip().encode()).hexdigest()
+            for k, ln in enumerate(current.decode("utf-8", "replace").splitlines())
+            if ln.strip() and ln.strip() not in upstream_lines and k not in exclude]
+
+
+def json_line_ids(data, exclude):
+    """F-G22-20 (FWK-R031; I112): release-line identities for a .json file, each stripped line with one trailing comma
+    removed (a JSON member's comma depends on its position, not its value). `exclude` holds lines in the same form."""
+    if data is None:
+        return []
+    out = []
+    for ln in data.decode("utf-8", "replace").splitlines():
+        key = ln.strip().removesuffix(",").rstrip()
+        if key and key not in exclude:
+            out.append(hashlib.sha256(key.encode()).hexdigest())
+    return out
+
+
 def classify_path(loc, path, src_repo, tpl_repo, why=None):
     """Classify one payload path for a receiver and return its launch-packet item. A path that is, or goes through, a
     symbolic link, or resolves outside the receiver's folder, is `unsafe` (copy_isolation.destination_refusal()): a
@@ -186,21 +542,62 @@ def classify_path(loc, path, src_repo, tpl_repo, why=None):
         return {"path": path, "op": "hold", "kind": "no-source", "authored_lines": None,
                 "why": f"no {R.TO_TAG} source", "pre": P.sha_bytes(cur)}
     new = staged.read_bytes()
-    op, authored = P.classify_file(cur, old, new)
+    op, authored = P.classify_file(cur, old, new, path=path)
     release_mode = 0o755 if staged.stat().st_mode & 0o100 else 0o644
     if op == "noop" and f.is_file() and (0o755 if f.stat().st_mode & 0o100 else 0o644) != release_mode:
         op = "write"   # identical bytes still need a release executable-bit change
     ids = None
     if op == "hold":
         upstream = P.UPSTREAM.setdefault(path, P.upstream_line_set(path))
-        op, authored = P.classify_file(cur, old, new, upstream)
-        ids = IM.authored_ids(cur, upstream) if op == "hold" else None
+        op, authored = P.classify_file(cur, old, new, upstream, path=path)
+        delivered = (delivered_positions(loc, path, cur)
+                     if op == "hold" and not ATTENDED_LOSS_REVIEW else set())
+        ids = authored_ids_excluding(cur, upstream, delivered) if op == "hold" else None
+        if delivered and op == "hold":
+            authored = len(ids)
     item = {"path": path, "op": op, "authored_lines": authored, "pre": P.sha_bytes(cur),
             "source": f"{src_repo.name}@{R.TO_TAG}:{path}", "staged": str(staged), "sha256": digest,
             "release_mode": release_mode}
     if op == "hold":
         item["kind"] = IM.classify_kind(op, True, authored)
         item["authored_ids"] = ids
+        item["superseded_occurrences"] = ([] if ATTENDED_LOSS_REVIEW else
+                                          superseded_occurrences(old, cur, new, upstream, delivered))
+        if item["kind"] == "authored":
+            if ATTENDED_LOSS_REVIEW:
+                item["loss_review_required"] = True
+            old, base_repo = previous_release_bytes(src_repo, tpl_repo, path, old)
+            if old is None:
+                if ATTENDED_LOSS_REVIEW:
+                    raise TemplateUnmet(f"{path}: attended loss review requires a verified previous-release base")
+                item["release_ids_unavailable"] = (
+                    f"previous release {R.FROM_TAG} bytes unavailable; required release lines cannot be determined")
+            else:
+                # I152 (impact's decision log, 2026-10-25; G2.2 round 8 cause 3): the session merges three ways, so
+                # the previous release's template bytes are staged (and sealed with the stage) as the merge base
+                base, item["base_sha256"] = stage_base(base_repo, path, old)
+                item["base"] = str(base)
+                item["release_pin_lines"] = release_pin_lines(old, new)     # r9stop:R1
+                if ATTENDED_LOSS_REVIEW:
+                    item["loss_review"] = LLR.capture(cur, old, new)
+                else:
+                    item["superseded_occurrences"] = sorted(set(item["superseded_occurrences"]) | set(
+                        release_superseded_occurrences(old, cur, new, upstream, delivered)))
+                if path.endswith(".json"):      # F-G22-20: release lines compared with no trailing comma
+                    before = {ln.strip().removesuffix(",").rstrip() for ln in old.decode("utf-8", "replace").splitlines()}
+                    item["release_ids"] = sorted(json_line_ids(new, before))
+                    item["release_ids_form"] = IM.JSON_COMMA_FORM
+                    item["release_lines"] = release_required_lines(new, before, json_form=True)   # refreeze9:R2
+                    have = set(json_line_ids(cur, set()))
+                else:
+                    before = {ln.strip() for ln in old.decode("utf-8", "replace").splitlines()}
+                    # Same stripped-line hashes and repeated occurrences as authored_ids; sort for stable metadata.
+                    item["release_ids"] = sorted(IM.authored_ids(new, before))
+                    item["release_lines"] = release_required_lines(new, before)                  # refreeze9:R2
+                    # A receiver file that already holds every line the release adds has adopted it by lines;
+                    # leaving it unchanged is then not a failure (review A3, medium 2). False when it adds no lines.
+                    have = set(IM.authored_ids(cur, set()))   # every non-blank line's identity, same hashing
+                item["release_in_pre"] = bool(item["release_ids"]) and set(item["release_ids"]) <= have
     if why:
         item["why"] = why
     return item
@@ -216,7 +613,7 @@ def placing_commands(i, loc):
     """The declared exact commands that place one WRITE item. Mutates and returns the item. Raises
     UnknownClassification for an item with no meaning row (B148 finding 2)."""
     IM.meaning(i)
-    if i["op"] in ("write", "write-upstream") and i.get("staged"):
+    if i["op"] in ("write", "write-upstream", "write-delivered") and i.get("staged"):
         # R1 clause 7 (PLACER): the sealed placer in the packet's stage writes the file at the act (an fd walk with
         # O_NOFOLLOW, missing folders made the same way, a temp file and a rename); it replaces `cp -f` and `mkdir -p`,
         # which followed a link or truncated a hard-linked file in place (J-5).
@@ -286,13 +683,21 @@ def plan_receiver(name, loc, repair=False, merged=()):
         for n, i in enumerate(items):
             # R3 (S-229, S-241): a phase-1 hold becomes `merged` only if it has authored lines (judged by their
             # identities), else `kept` (judged by its digest); never assumed merged.
-            if i["path"] in merged and i["op"] in ("hold", "write", "write-upstream"):
+            if i["path"] in merged and i["op"] in ("hold", "write", "write-upstream", "write-delivered"):
                 to = "merged" if i.get("kind") == "authored" else "kept"
                 why = ("merged in phase 1; the receiver's bytes stand" if to == "merged" else
                        "kept in phase 1; the receiver's bytes stand")
                 items[n] = IM.relabel(i, to, why=why)
             elif i["op"] == "noop" and "sha256" in i:
                 items[n] = IM.relabel(i, "verify")   # already the release bytes; the after-run check proves it (D)
+    rules = RA.load_rules(R.TO_TAG)
+    if rules:
+        dirty = pre_dirty(loc)
+        for rule in rules:
+            conflict = any(i["path"] == rule["path"] for i in items) or rule["path"] in exp
+            # A conflicting ordinary payload item cannot retain permission to overwrite the held adaptation.
+            items = [i for i in items if i["path"] != rule["path"]]
+            items.append(RA.plan(name, loc, rule, STAGE, dirty, conflict))
     for i in items:
         placing_commands(i, loc)
     head = CI.read_git(loc, "rev-parse", "HEAD", text=True).stdout.strip()   # B166 finding 2: live reads unchanged
@@ -337,26 +742,36 @@ def exact_commands(r):
     return cmds + VALIDATION + ([r["suite_cmd"]] if r.get("suite_cmd") else [])
 
 
+def adaptation_no_writes(r):
+    """No extra-file declaration may grant an edit to a no-op or held adaptation."""
+    return {i["path"] for i in r.get("items", [])
+            if i["op"].startswith("adaptation-") and not IM.meaning(i).write_set}
+
+
 def write_set(r, repair=False):
     """Return the paths the receiver's session may write. Raises UnknownClassification for an item with no row."""
     item_rows(r)
+    blocked = adaptation_no_writes(r)
     # A file the principal's apply placed is pre-dirty at launch (the after-run check holds its bytes), never edited.
-    paths = [i["path"] for i in r["items"] if (i["op"] in ("write", "write-upstream") if repair else
+    paths = [i["path"] for i in r["items"] if (i["op"] in ("write", "write-upstream", "write-delivered", "adaptation-apply") if repair else
                                                IM.meaning(i).write_set) and not i.get("placed_by")] + [
         x["path"] for x in r.get("amendments", [])]
     extra = [] if repair else r.get("extra_carriers", []) + r.get("extra_write", [])
-    return sorted(paths) + ([] if repair else CARRIERS) + extra + [receipt_path(r), "sessions/*"]
+    return [p for p in sorted(paths) + ([] if repair else CARRIERS) + extra + [receipt_path(r), "sessions/*"]
+            if not any(fnmatch.fnmatch(b, p) for b in blocked)]
 
 
 def allowlist(r, repair=False):
     """Return the permission rules the receiver's session is launched with. Raises UnknownClassification for an item
     with no row."""
     item_rows(r)
+    blocked = adaptation_no_writes(r)
     rules = ["Read", "Glob", "Grep", "Bash(git status)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]
     edits = [receipt_path(r), "sessions/**"] + [x["path"] for x in r.get("amendments", [])] + (
-        [] if repair else [i["path"] for i in r["items"] if IM.meaning(i).edit] + CARRIERS
+        [i["path"] for i in r["items"] if i["op"] == "adaptation-apply"] if repair else
+        [i["path"] for i in r["items"] if IM.meaning(i).edit] + CARRIERS
         + r.get("extra_carriers", []) + r.get("extra_write", []))
-    rules += [f"Edit({p})" for p in edits]
+    rules += [f"Edit({p})" for p in edits if not any(fnmatch.fnmatch(b, p) for b in blocked)]
     rules += [f"Bash({c})" for c in exact_commands(r)]
     rules += [f"Bash({c}:*)" for c in ALLOWED_BASH if not (repair and c == "git rm")]
     return rules
@@ -420,6 +835,8 @@ def untracked_protected(loc, paths):
 
 def _rules_block(r):
     return ([r["override_note"]] if r.get("override_note") else []) + [
+        *(["Receiver adaptations listed below authorize only their exact literal Edit and commit; preserve every "
+           "other byte and mode."] if any(i["op"].startswith("adaptation-") for i in r.get("items", [])) else []),
         "This session has no interactive approvals. A refused tool call is final: do not retry it or try another way.",
         "Make one plain command per Bash call: no chaining (; && ||), no pipes, no redirects (> >>), no $(...), no "
         "backticks. The only Bash commands you may run are: each command this prompt shows, exactly as written; "
@@ -452,7 +869,8 @@ def prompt(r, attempt, protected_paths):
         *([f"Your git does not track these protected files: {', '.join(untracked)}. Do not change your ignore "
            "rules; record in your receipt that a push will not carry them."] if untracked else []), "",
         "1. Read AGENTS.md. Your session record may go under sessions/. Write nothing else outside the files named "
-        "below.",
+        "below. Search files with the Grep and Read tools, not a shell grep: the after-run check reads a shell "
+        "command holding a backslash as one that may write.",   # F-G22-16 (FWK-R030 rehearsal: `git grep "a\|b"`)
         (f"2. Read {baseline_path(r)}: your pre-migration test run, taken by you in a separate session before any file "
          "was placed. It is this migration's baseline: its counts and every failing test id."
          if r.get("placed_by_apply") else
@@ -463,9 +881,9 @@ def prompt(r, attempt, protected_paths):
          "3. Install the unprotected payload exactly as listed (each staged file is the release's exact bytes):"),
     ]
     for i in r["items"]:
-        if i["op"] in ("write", "write-upstream") and i.get("placed_by"):
+        if i["op"] in ("write", "write-upstream", "write-delivered") and i.get("placed_by"):
             lines.append(f"   - {i['path']}: placed; run {i['hash_command']}")
-        elif i["op"] in ("write", "write-upstream"):
+        elif i["op"] in ("write", "write-upstream", "write-delivered"):
             if i.get("mkdir"):
                 lines.append(f"   - Run: {i['mkdir']}")
             lines.append(f"   - Run: {i['command']}" + ("   (import closure: a shipped test needs it)"
@@ -506,7 +924,11 @@ def prompt(r, attempt, protected_paths):
                                             if i.get("receiver_authored"))
            + ". Verify them as placed; do not re-merge them."] if any(i.get("receiver_authored") for i in r["items"])
           else []),
-        f"5. Validate. Run: {suite_command(r)}   Compare with step 2 (counts and failing-test ids). Then run each of "
+        # F-G22-11 (FWK-R030, round 8 GITHUB): a narrower pytest after the full run became the last suite-shaped call,
+        # which F does not judge
+        f"5. Validate. Run: {suite_command(r)}   Compare with step 2 (counts and failing-test ids). Run any narrower "
+        "pytest (one file, -k) before this full run, never after it: this full run must be your last pytest run. "
+        "Then run each of "
         "these, exactly: " + "; ".join(VALIDATION) + ". Name which shows the credited capability and which shows a "
         "rejection path.",
         f"6. In {receipt_path(r)}, {RBND.receipt_instruction(attempt)[0]}, with: member {r['aget']}; route '{ROUTE}'; "
@@ -593,7 +1015,7 @@ def track_skills_prompt(r, attempt):
 
 def history(r):
     """What was wrong at THIS receiver only (F7, 2026-09-27: github's prompt named defects it never had)."""
-    todo = [i for i in r["items"] if i["op"] in ("write", "write-upstream")]
+    todo = [i for i in r["items"] if i["op"] in ("write", "write-upstream", "write-delivered")]
     parts = []
     if any(i["path"] in W.CORRECTION_ROW_4 for i in todo):
         parts.append("the supervisor's packet took scripts/close_authorization_guard.py from the template instead of "
@@ -610,7 +1032,7 @@ def repair_prompt(r, attempt, previous):
     """Return the prompt for a session that repairs a receiver's earlier, rejected attempt. Raises
     UnknownClassification for an item with no row (B148 finding 2)."""
     item_rows(r)
-    todo = [i for i in r["items"] if i["op"] in ("write", "write-upstream")]
+    todo = [i for i in r["items"] if i["op"] in ("write", "write-upstream", "write-delivered")]
     placed = r.get("placed_by_apply", False)
     lines = [
         f"You are this repository's Aget ({r['aget']}). The supervisor, {R.SUPERVISOR}, launched this headless "
@@ -641,6 +1063,9 @@ def repair_prompt(r, attempt, previous):
             why = i.get("why") or ("release bytes differ from yours" if i.get("pre") != i["sha256"] else "")
             lines.append(f"   - Run: {i['command']}" + (f"   ({why})" if why else ""))
             lines.append(f"     then: {i['hash_command']}   (its blob id, for your receipt)")
+    for i in r["items"]:
+        if i["op"].startswith("adaptation-"):
+            lines.append(f"   - {IM.meaning(i).instruction(i)}")
     for x in r.get("amendments", []):
         lines.append(
             f"   - AMEND your own contract row {x['row']} in {x['path']} (principal ruling {x['ruling']}): in its "
@@ -723,6 +1148,8 @@ def main():
     ap.add_argument("--track-skills", nargs="*", default=[], metavar="AGET",
                     help="these receivers get a gh#1569 skill-tracking session instead of a migration")
     ap.add_argument("--repair", action="store_true", help="batch 1 repair: on top of each receiver's local commit")
+    ap.add_argument("--attended-loss-review", action="store_true",
+                    help="hold-round prototype: record all byte-line losses for attended per-line accept; no waivers")
     ap.add_argument("--previous-packet", type=Path, help="with --repair: the phase-1 packet (attempt names, merges)")
     ap.add_argument("--own-row-amendment", action="append", default=[], metavar="AGET:PATH:ROW:ARTIFACT:RULING",
                     help="with --repair: the receiver re-pins its OWN contract row's sha256_current to its merged "
@@ -750,6 +1177,9 @@ def main():
                          "too (row 11: the framework Aget's 4 importers; prose-only 4c hid a regression from V3.6)")
     ap.add_argument("--suite-cmd", nargs="*", default=[], metavar="AGET=CMD",
                     help="a ruled per-receiver suite command for V3.6, the baseline and steps 2 and 5 (row 11)")
+    ap.add_argument("--suite-timeout", nargs="*", default=[], metavar="AGET=SECONDS",
+                    help="V3.6's per-receiver suite limit in seconds (default rehearse_repair.SUITE_TIMEOUT), for a "
+                         "receiver whose suite takes longer (F-G22-B2 timeout, FWK-R031)")
     ap.add_argument("--sibling-read", nargs="*", default=[], metavar="AGET=REL",
                     help="a folder outside the Aget that its tests read (e.g. ../aget); V3.6 copies it beside the "
                          "copy (G3.6 row 12, B2: batch 8's identifier regression was invisible without it)")
@@ -761,6 +1191,10 @@ def main():
                     help="one more instruction for that receiver's session, given as step 4c (e.g. rewrite importers)")
     ap.add_argument("names", nargs="+")
     a = ap.parse_args()
+    global ATTENDED_LOSS_REVIEW
+    ATTENDED_LOSS_REVIEW = a.attended_loss_review
+    if ATTENDED_LOSS_REVIEW and (a.previous_packet or a.resolved_file or a.track_skills):
+        ap.error("--attended-loss-review prototype requires a fresh merge packet; previous/resolved/track packets unsupported")
     for spec in a.extra_step:
         name, sep, text = spec.partition("=")
         if not sep or name not in a.names or not text.strip():
@@ -829,7 +1263,7 @@ def main():
         # list; launch_batch.py takes the real apply receipt at launch (--apply-receipt)
         lst = json.loads(a.protected_list.read_text())
         applied = {x["aget"]: [o["path"] for o in x.get("ops", []) if o["op"] in ("write", "write-upstream",
-                                                                                   "replace-line")
+                                                                              "write-delivered", "replace-line")
                                and P.protected(o["path"])] for x in lst["agets"]}
         holds = {x["aget"]: [dict(o)   # D3 (B200 finding 4): the list's whole entry (digest, authored count, source)
                              for o in x.get("ops", []) if o["op"] in ("hold", "hold-line") and P.protected(o["path"])]
@@ -877,7 +1311,10 @@ def main():
                 cur = Path(os.path.expanduser(locs[n])) / i["path"]
                 try:           # R3 (S-233, S-242): a listed transition only; the release `cp` is not carried over
                     r["items"][k] = IM.relabel(
-                        {x: v for x, v in i.items() if x not in ("staged", "kind", "authored_ids")}, "write",
+                        {x: v for x, v in i.items()
+                         if x not in ("staged", "kind", "authored_ids", "superseded_occurrences", "release_pin_lines",
+                                      "release_lines", "release_ids", "release_ids_unavailable",
+                                      "release_in_pre", "base", "base_sha256", "release_ids_form")}, "write",
                         sha256=P.sha_bytes(data), source=src, receiver_authored=True,
                         placed_by="the write list (receiver-authored bytes)",
                         pre=P.sha_bytes(cur.read_bytes()) if cur.is_file() else "absent",
@@ -900,6 +1337,11 @@ def main():
         sc = [s.split("=", 1)[1] for s in a.suite_cmd if s.split("=", 1)[0] == n]
         if sc:
             r["suite_cmd"] = sc[0]
+        st = [s.split("=", 1)[1] for s in a.suite_timeout if s.split("=", 1)[0] == n]
+        if st:
+            if not st[0].isdigit() or not 0 < int(st[0]) <= SUITE_TIMEOUT_MAX:
+                ap.error(f"--suite-timeout {n}={st[0]}: a whole number of seconds from 1 to {SUITE_TIMEOUT_MAX}")
+            r["suite_timeout"] = int(st[0])
         sib = sorted({s.split("=", 1)[1] for s in a.sibling_read if s.split("=", 1)[0] == n})
         if sib:
             r["sibling_reads"] = sib
@@ -914,7 +1356,7 @@ def main():
         if a.placed_by_apply:
             r["placed_by_apply"] = True
             for i in r["items"]:
-                if i["op"] in ("write", "write-upstream"):
+                if i["op"] in ("write", "write-upstream", "write-delivered"):
                     i.pop("command", None)
                     i.pop("mkdir", None)
                     i["placed_by"] = "principal apply_protected.py"

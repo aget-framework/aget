@@ -21,8 +21,10 @@ Two further closed label sets live here for the same reason (design read 2, D-3)
 name, and the payload expectations a template may state. A value outside either is refused by its consumer.
 
 Stated limits: whether a session follows its instruction cannot be enforced (R3 makes the instruction true and bounds
-the session by permission and after-run identity); merge quality is not judged (for hold/authored only the survival
-of every authored line is checked); a KEEP item's difference record is not checked (no tool reads the receipt for it).
+the session by permission and after-run identity); merge quality is not judged (hold/authored requires authored-line
+survival, with recorded superseded-pin exemptions, and release-added line identities in both the working tree and
+HEAD, plus a working file changed from `pre`); a KEEP item's difference record is not checked (no tool reads the
+receipt for it).
 """
 import hashlib
 from typing import Callable, NamedTuple, Optional
@@ -62,8 +64,8 @@ def authored_ids(current, upstream_lines):
 class Meaning(NamedTuple):
     """One row: what the session is told (None: nothing), whether it gets an Edit rule, whether the path is in the
     session's write set and in the scope check, whether the principal's apply writes it, and how the after-run check
-    judges it: "release" (the release digest), "pre" (unchanged from `pre`), "authored_ids" (every authored line
-    survives), "absent", "inconclusive", or "none" (not examined)."""
+    judges it: "release" (the release digest), "pre" (unchanged from `pre`), "authored_ids" (authored-line survival
+    and release adoption), "absent", "inconclusive", or "none" (not examined)."""
     instruction: Optional[Callable]
     edit: bool
     write_set: bool
@@ -72,9 +74,79 @@ class Meaning(NamedTuple):
     after_run: str
 
 
+EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"   # sha256 of no bytes
+# F-G22-20 (FWK-R031): a .json item's release_ids are of stripped lines with one trailing comma removed
+JSON_COMMA_FORM = "json-trailing-comma"
+
+
+def _pins(i):
+    # r9stop:R1 (principal's ruling on G2.2 round 9): its GITHUB and ITCONSULT sessions kept their own CI text and
+    # did not carry the release's action versions and runner image; the MERGE line names those template-owned pin
+    # lines (prepare_launch.release_pin_lines), and a value the release owns replaces the member's (I152)
+    pins = i.get("release_pin_lines") or []
+    if not pins:
+        return ""
+    return (" The release changed these template-owned pin lines (an action version, a runner image), and your merge "
+            "must carry each one exactly as written: " + "; ".join(f"`{p}`" for p in pins) + ". Each stands where "
+            "the release puts it in the release's jobs and steps; where your copy has another version of that action "
+            "(a tag or a full SHA) or another runner image there, the release's line replaces yours. A job or step "
+            "you added keeps its own pins.")
+
+
+def _code(s):
+    """`s` as one inline code span whatever backticks it holds (CommonMark: a fence longer than its longest backtick
+    run, and a space inside the fence where it starts or ends with a backtick)."""
+    run = longest = 0
+    for ch in s:
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if s.startswith("`") or s.endswith("`") else ""
+    return f"{fence}{pad}{s}{pad}{fence}"
+
+
+def _required(i):
+    # refreeze9:R2 (principal, FWK-R040): r9stop:R1 named only the pins, and round 9's GITHUB copy also lacked the six
+    # lines of the release's pip-cache step and its `bandit` line; the MERGE line names every release line the
+    # after-run check requires (prepare_launch.release_required_lines, the lines whose identities are `release_ids`)
+    lines = i.get("release_lines") or []
+    if not lines:
+        return ""
+    aside = " and a trailing comma" if i.get("release_ids_form") == JSON_COMMA_FORM else ""
+    return (f" The after-run check requires every line the release changed or added relative to the base, so your "
+            f"merged file must hold each of these {len(lines)} release line(s), exactly as written apart from its "
+            f"indentation{aside}: " + "; ".join(_code(x) for x in lines) + ". Where your copy has no counterpart "
+            "(a step or block the release added), add the release's lines where the release puts them.")
+
+
 def _merge(i):
+    # I151 and I152 (impact's decision log, 2026-10-25; G2.2 round 8): a session replaced a member's file with the
+    # release bytes and lost its comment lines, and sessions with no base kept template lines as their own. FWK-R030's
+    # scratch rehearsal: a session kept its copy where it had dropped the base's `# Version:` header (I152: version
+    # stamps take the release text) and kept its own workflow action pins over the release's (I114). FWK-R031's re-judge
+    # of that rehearsal: the session then also replaced the pins of jobs it had added itself, lines with no base
+    # counterpart that I152 leaves the member's
+    base = (f" Merge three ways: the previous release's template text, the base, is at {i['base']}. Every line the "
+            "release changed or added relative to the base takes the release's text, also where your copy dropped or "
+            "edited that line (boilerplate, a version stamp such as a `# Version:` header, a workflow action pin): add "
+            "or replace it, and the release's version replaces your edit. A base line the release removed goes too, "
+            "where your copy still holds it unchanged. Every other line of yours stays, also a line with no "
+            "counterpart in the base that looks like one the release changed (an action pin in a job you added): it is "
+            "yours, keep it."
+            + (" The base is empty: the template has not delivered this file to you before, so every line of the "
+               "release's copy is new to you; add each one, and keep every line of yours."
+               if i.get("base_sha256") == EMPTY_SHA256 else "")
+            + _pins(i)
+            + _required(i)
+            if i.get("base") else
+            " No previous release text is available for this path, so every line the release does not carry is "
+            "yours: keep it.")
     return (f"MERGE {i['path']}: your copy has {i.get('authored_lines')} line(s) of your own. Take the release changes "
-            f"from {i.get('staged')} and keep every line of your own. Record the merge.")
+            f"from {i.get('staged')} and keep every line of your own, your comment lines included, also those beside "
+            f"a line the release replaces. Never replace the whole file with the release's copy.{base} Record the "
+            "merge." + (" The hold-round checker lists every byte-line loss for attended G2.2 per-line acceptance; "
+                         "a suggested class grants no waiver. Do not accept losses yourself."
+                         if i.get("loss_review_required") else ""))
 
 
 def _keep_unattributed(i):
@@ -114,9 +186,28 @@ def _keep_hold_delete(i):
     return f"KEEP {i['path']}: the release removes it but your copy has your own changes. Keep it; record it."
 
 
+def _adapt(i):
+    rule = i["adaptation_rule"]
+    return (f"ADAPT {i['path']} ({rule['id']}), function {rule['function']}: replace exactly this line "
+            f"{rule['old']!r} with {rule['new']!r}. Preserve every other byte, line ending and file mode. "
+            "Use Edit for this exact replacement and stage and commit this path. Run the named test and require it "
+            "to pass, then run the declared suite. The sealed pre-image and computed post-image are checked.")
+
+
+def _adapt_leave(i):
+    return f"LEAVE {i['path']} ({i['adaptation_rule']['id']}): {i['why']}. No edit; record this adaptation outcome."
+
+
 MEANING = {
+    ("adaptation-apply", KINDLESS): Meaning(_adapt, True, True, True, False, "adaptation"),
+    ("adaptation-already", KINDLESS): Meaning(_adapt_leave, False, False, False, False, "adaptation"),
+    ("adaptation-absent", KINDLESS): Meaning(_adapt_leave, False, False, False, False, "adaptation"),
+    ("adaptation-variant", KINDLESS): Meaning(_adapt_leave, False, False, False, False, "inconclusive"),
+    ("adaptation-unsafe", KINDLESS): Meaning(_adapt_leave, False, False, False, False, "inconclusive"),
+    ("adaptation-held", KINDLESS): Meaning(_adapt_leave, False, False, False, False, "inconclusive"),
     ("write", KINDLESS): Meaning(None, False, True, True, True, "release"),
     ("write-upstream", KINDLESS): Meaning(None, False, True, True, True, "release"),
+    ("write-delivered", KINDLESS): Meaning(None, False, True, True, True, "release"),
     ("verify", KINDLESS): Meaning(None, False, False, False, False, "release"),
     ("noop", KINDLESS): Meaning(None, False, False, False, False, "none"),
     ("delete", KINDLESS): Meaning(_delete, False, False, True, False, "absent"),
@@ -136,7 +227,7 @@ MEANING = {
 
 # Relabels the table lists (R3 clause 4): (from_op, to_op). Anything else is refused.
 RELABELS = {("hold", "merged"), ("hold", "kept"), ("noop", "verify"), ("write", "kept"), ("write-upstream", "kept"),
-            ("hold", "write")}
+            ("write-delivered", "kept"), ("hold", "write")}
 
 
 def kind_of(item):
@@ -158,6 +249,21 @@ def meaning(item):
     row = MEANING.get((op, kind))
     if row is None:
         raise UnknownClassification(f"{item.get('path')}: no meaning for ({op!r}, {kind!r})")
+    if op.startswith("adaptation-"):
+        import receiver_adaptations as RA
+        try:
+            RA.validate_rule(item.get("adaptation_rule"))
+            state = item.get("adaptation_state")
+            if state not in RA.STATES or (op != "adaptation-held" and op != "adaptation-" + state):
+                raise ValueError("adaptation operation contradicts classification")
+            if item.get("path") != item["adaptation_rule"]["path"] or not item.get("why"):
+                raise ValueError("adaptation path or reason missing")
+            if op in ("adaptation-apply", "adaptation-already", "adaptation-absent") and not all(
+                    k in item for k in ("pre", "post", "adaptation_stage", "adaptation_preimage",
+                                        "adaptation_rulefile", "adaptation_mode")):
+                raise ValueError("adaptation evidence missing")
+        except (ValueError, TypeError, SyntaxError) as exc:
+            raise UnknownClassification(f"{item.get('path')}: invalid adaptation: {exc}") from None
     if kind == "no-source" and (item.get("authored_lines") is not None or item.get("staged")):
         raise UnknownClassification(f"{item.get('path')}: no-source with authored lines or staged bytes")
     n = item.get("authored_lines")

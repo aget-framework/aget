@@ -29,7 +29,7 @@ a file git ignored before the suite ran (a change to the ignore rules themselves
 `.git/info/exclude` or the `core.excludesFile` setting, is read), an untracked file under a `__pycache__` or
 `.pytest_cache` folder, a change made and undone between two readings, a write by a process that outlives the suite
 or the hook and is not in its process group, a folder added or removed with no file that git lists in it (an empty
-folder), times and owners, any other change inside a `.git` folder, a push to an explicit URL or path,
+folder), times and owners, any other change inside a `.git` folder, a push to an explicit local path,
 and anything written outside the clone and its copied siblings' remotes. Nor a ref moved while HEAD and the status lines stay
 as they were (a stash, a new branch). This is the command-line tool's rule: run() called without `allow_paths` (the
 reference run below) records the readings and judges only HEAD.
@@ -178,7 +178,8 @@ def clean_clone(location, aget, sha, siblings, work):
     # The clone's origin is the Aget's REAL repository. A suite whose own wind-down commits and pushes (one receiver's
     # aget_session_protocol.py, 2026-09-29 17:48) then pushes from here into it. isolate() above gave every remote of
     # the clone a push URL that cannot resolve, so a push to a named remote fails inside the clone (the principal's
-    # typed line 00:56:15Z); a push to an explicit URL or path stays open. Each copied sibling gets the same below.
+    # typed line 00:56:15Z); suite_env later closes outward transports, with explicit local paths still open.
+    # Each copied sibling gets the same below.
     # (tuple: dest, sibling refs; or None, reason)
     refs = []
     for rel in siblings:
@@ -218,14 +219,20 @@ def sibling_like_ci(clone):
 
 
 def suite_env(dest):
-    """The framework Aget's review (fullguard M3): tests that read CLAUDE_PROJECT_DIR must see the clone, never the
-    caller's live folder; the push-window guard's AGET_TWG_* settings are the caller's and are dropped. Variables whose
-    names end in API_KEY are dropped, to keep a suite from making paid calls with them; no other token or secret is
-    removed (carriage row 70; the tool does it, so no `env -u` prefix is needed on the command line)."""
-    # R1 ENV (R1-T16): git bounded by the folder holding the clone, no operator configuration, CLAUDE_PROJECT_DIR the
-    # clone, no copied hook in the suite's own git acts; transports as they are (the suite's local tests run here)
-    env = CI.contained_env(Path(dest).parent, dest, check=False)   # run() checks it immediately before use
-    return {k: v for k, v in env.items() if not k.startswith("AGET_TWG_") and not k.endswith("API_KEY")}
+    """Member-suite environment: CLAUDE_PROJECT_DIR names the clone and caller AGET_TWG_* settings are dropped.
+
+    Uses copy_isolation.strip_credentials() with no login exceptions, an empty GH_CONFIG_DIR inside the run and
+    disabled GitHub prompts, a command-scope credential.helper reset, GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never.
+    Git reads no operator configuration and runs no copied hook. GIT_ALLOW_PROTOCOL=file closes outward git
+    transports while allowing the suite's local clone/fetch/push tests. NETRC names an empty file inside the run
+    for clients such as requests; HOME stays unchanged so the member's tests read their normal paths.
+    Limits: a member test can still push by file path to any local repository the operator can write.
+    ~/.netrc read directly by curl and ~/.ssh keys stay readable (ssh transport is closed by the protocol list;
+    the files are not). Code can change its environment, use other network clients, or access the macOS keychain
+    by other means, such as the security tool. This is not an OS file or network sandbox.
+    """
+    env = CI.contained_env(Path(dest).parent, dest, allow_protocol="file", check=False)
+    return {k: v for k, v in env.items() if not k.startswith("AGET_TWG_")}
 
 
 class Bounded:
@@ -249,12 +256,11 @@ def run_bounded(cmd, cwd, timeout, env, input=None):
         timed_out = False
         try:                      # B153 finding 2: from the group's start, the stdin write and the wait included
             if input is not None:
-                p.stdin.write(input)
-                p.stdin.close()
+                write_stdin(p.stdin, input)
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-        finally:                  # any other exception, an interrupt or a broken pipe included, still kills the group
+        finally:                  # any other exception (an interrupt, a write error) still kills the group
             kill_group(p.pid)
             p.wait()
         fo.seek(0)
@@ -263,6 +269,21 @@ def run_bounded(cmd, cwd, timeout, env, input=None):
     if timed_out:
         raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err)
     return Bounded(p.returncode, out, err)
+
+
+def write_stdin(stdin, data):
+    """Write `data` to a child's stdin and close it. #3085: git ignores a hook's unread stdin, so a child that exits
+    without reading it keeps its own exit code; a broken pipe on the write or the close means the child has gone, not
+    that the run failed (subprocess.Popen._stdin_write does the same)."""
+    try:
+        stdin.write(data)
+    except BrokenPipeError:
+        pass
+    finally:              # any other write error still escapes, with the pipe closed first (review B3-1)
+        try:
+            stdin.close()
+        except BrokenPipeError:
+            pass
 
 
 def kill_group(pgid):

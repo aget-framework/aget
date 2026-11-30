@@ -31,8 +31,9 @@ The routine, in the order a tool applies it:
   plain folder: only LINKS is asked of it, nothing is changed, and git run in it acts on any repository that
   encloses it.
 
-NOT read or closed: the object store's `alternates` file, `core.hooksPath`, a push to an explicit URL or path by
-code run outside a batch session (sessions get an empty GIT_ALLOW_PROTOCOL), any direct write by code that runs in
+NOT read or closed: the object store's `alternates` file, `core.hooksPath`, a member suite's push by file path to any
+local repository the operator can write (suites allow file transport; sessions allow none), a push to an explicit
+URL by other callers that leave transports unrestricted, any direct write by code that runs in
 the copy, a link that code makes after LINKS was asked, and anything that code does to git's settings after it
 starts.
 """
@@ -82,6 +83,58 @@ def env_refusal(env=None):
 KIT_ENV_DIR = ".kit-env"            # under a run folder: the contained environment's own files
 NO_TRANSPORT = ""                   # git's protocol allow-list with nothing on it (launch_batch.SESSION_ALLOW_PROTOCOL)
 
+# Row A8: one case-insensitive credential-name rule for every environment given to member code.
+# Suffixes cover provider tokens, secrets, passwords, API/access keys and credential/private-key file paths.
+CREDENTIAL_SUFFIXES = ("_TOKEN", "_SECRET", "_PASSWORD", "API_KEY", "_CREDENTIALS", "_ACCESS_KEY", "_SECRET_KEY",
+                       "_PRIVATE_KEY", "_PASSWD", "_ACCESS_KEY_ID")
+# Drop the whole GitHub namespaces (including enterprise tokens and inherited config overrides), and Git
+# Credential Manager and AWS settings: none may select an operator account or another credential store.
+CREDENTIAL_PREFIXES = ("GH_", "GITHUB_", "GCM_", "AWS_")
+# Agent sockets, askpass/SSH programs and netrc overrides can supply credentials without an environment token.
+CREDENTIAL_NAMES = ("SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND", "GIT_SSH", "NETRC")
+
+
+def strip_credentials(env):
+    """Return a copy without the credential names declared above, comparing k.upper(); never inspect or log values.
+
+    This is a name rule, not a file, keychain or network sandbox. Session-only login exceptions are declared by
+    launch_batch.SESSION_LOGIN_VARIABLES and restored there, never in this shared rule.
+    """
+    return {k: v for k, v in env.items()
+            if k.upper() not in CREDENTIAL_NAMES and not k.upper().endswith(CREDENTIAL_SUFFIXES)
+            and not k.upper().startswith(CREDENTIAL_PREFIXES)}
+
+
+def append_git_config(env, key, value):
+    """Append a command-scope git setting without replacing any existing GIT_CONFIG_* entries."""
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    env[f"GIT_CONFIG_KEY_{count}"] = key
+    env[f"GIT_CONFIG_VALUE_{count}"] = value
+    env["GIT_CONFIG_COUNT"] = str(count + 1)
+
+
+def credential_boundary(env, run):
+    """Name client boundaries without making, listing or validating files; retain command-scope git settings.
+
+    Writers call prepare_credential_files() to create the empty GH folder and netrc file before use.
+    Empty credential.helper resets git's entire accumulated helper list, including inherited command entries.
+    """
+    run = Path(os.path.abspath(run))
+    env.update({"GH_CONFIG_DIR": str(run / KIT_ENV_DIR / "gh"), "GH_PROMPT_DISABLED": "1",
+                "NETRC": str(run / KIT_ENV_DIR / "netrc"), "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"})
+    append_git_config(env, "credential.helper", "")
+    return env
+
+
+def prepare_credential_files(run):
+    """Writer setup: create/check an empty GH folder and write an empty netrc, refusing links through the writer."""
+    run = Path(os.path.abspath(run))
+    contained_mkdir(run, f"{KIT_ENV_DIR}/gh")
+    gh_dir = run / KIT_ENV_DIR / "gh"
+    if os.listdir(gh_dir):
+        raise ContainmentRefused(f"{gh_dir} is not empty; GitHub CLI could reuse a login")
+    contained_write(run, f"{KIT_ENV_DIR}/netrc", b"", mode=0o600)
+
 
 def contained_env(run, copy=None, allow_protocol=None, hooks="off", base=None, check=True):
     """The environment for git and code the kit runs in a copy (R1 ENV; B152/B153 bind it to the closures already
@@ -92,8 +145,8 @@ def contained_env(run, copy=None, allow_protocol=None, hooks="off", base=None, c
       run folder (R1-T3); GIT_CONFIG_NOSYSTEM=1, GIT_CONFIG_GLOBAL to a file in `run` holding only a user name and
       e-mail, and XDG_CONFIG_HOME inside `run`, so no operator configuration (and no include in it) is read;
       GIT_OPTIONAL_LOCKS=0; and CLAUDE_PROJECT_DIR to `copy` when given (R1-T16);
-    - `allow_protocol`: None leaves transports as they are (member code: a suite's own local clone, fetch or push
-      tests run, as the release text says for B8a; the copy's dead scheme stays closed by its own config); a string
+    - removes credentials and isolates GitHub CLI and git credentials as contained_read_env() declares;
+    - `allow_protocol`: None leaves transports as they are; member suites explicitly pass "file". A string
       sets GIT_ALLOW_PROTOCOL to it (the kit's own git acts in a copy pass NO_TRANSPORT, the empty list);
     - `hooks="off"` sets core.hooksPath to an empty folder in `run` through GIT_CONFIG_*, which outranks the copy's
       own setting, so no copied hook runs in a kit git act (R1-T15); `hooks="copy"` leaves the copy's hooks in force.
@@ -107,6 +160,7 @@ def contained_env(run, copy=None, allow_protocol=None, hooks="off", base=None, c
     run = Path(os.path.abspath(run))
     copy = Path(os.path.abspath(copy)) if copy is not None else None
     env = contained_read_env(run, copy, base)     # the same variables the after-run re-read uses (B163 finding 4)
+    prepare_credential_files(run)
     if DEAD_SCHEME in env.get("GIT_ALLOW_PROTOCOL", "").split(":"):
         env.pop("GIT_ALLOW_PROTOCOL")
     contained_mkdir(run, f"{KIT_ENV_DIR}/nohooks")
@@ -122,6 +176,8 @@ def contained_env(run, copy=None, allow_protocol=None, hooks="off", base=None, c
     if hooks == "off":
         env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath",
                     "GIT_CONFIG_VALUE_0": str(run / KIT_ENV_DIR / "nohooks")})
+        # Keep hooks at index 0 as before, then reinstall the reset replaced by that setting.
+        append_git_config(env, "credential.helper", "")
     if check and copy is not None and os.path.isdir(copy / ".git") and not os.path.islink(copy / ".git"):
         why = env_route_refusal(copy, env, run)             # B160 finding 1: checked under the very environment
         if why:
@@ -164,18 +220,27 @@ def hooks_path_refusal(copy, run, env):
 
 
 def contained_read_env(run, copy=None, base=None):
-    """The configuration a contained environment (contained_env() for `run`) gives git, without making or rewriting
-    any of its files: for reading what a session's git saw, after the session (B163 finding 4). It names the same
-    global configuration file, XDG folder, ceiling and project folder, and reads no system configuration."""
+    """The configuration contained_env() gives git, without making or rewriting any of its files (B163 finding 4).
+
+    Names the same global configuration, XDG folder, ceiling and project folder; reads no system configuration.
+    Applies strip_credentials(), names GH_CONFIG_DIR and NETRC inside `run` without creating, listing or validating
+    anything there, disables GitHub prompts, resets credential.helper through GIT_CONFIG_COUNT, disables git prompts
+    and makes GCM noninteractive.
+    Inherited GIT_CONFIG_* entries are discarded, as before. No transport restriction is added by this reader.
+    Limits: HOME is retained: ~/.netrc read directly by curl and ~/.ssh keys stay readable (ssh transport is closed
+    only by a caller's protocol list). Member code can change its environment or read files directly; macOS keychain
+    access by other means, such as the security tool, is not blocked. This reader strips even the Claude login token;
+    session builders restore their stated exception.
+    """
     run = Path(os.path.abspath(run))
-    env = {k: v for k, v in (os.environ if base is None else base).items()
+    env = {k: v for k, v in strip_credentials(os.environ if base is None else base).items()
            if k not in GIT_LOCATION_VARS and not k.startswith("GIT_CONFIG")}
     env.update({"GIT_CEILING_DIRECTORIES": str(run.resolve()), "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CONFIG_GLOBAL": str(run / KIT_ENV_DIR / "gitconfig"),
                 "XDG_CONFIG_HOME": str(run / KIT_ENV_DIR / "xdg"), "GIT_OPTIONAL_LOCKS": "0"})
     if copy is not None:
         env["CLAUDE_PROJECT_DIR"] = os.path.abspath(copy)
-    return env
+    return credential_boundary(env, run)
 
 
 def env_route_refusal(copy, env, run=None):

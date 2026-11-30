@@ -59,9 +59,36 @@ SUMMARY = re.compile(r"^(?:=+ )?(\d+ (?:passed|failed|error|errors|skipped|desel
                      r"[\d.]+s")
 
 
-def baseline_command(r, sid, tools, deny, baseline_cmd):
-    """a2 phase 0: the receiver's own suite, before the approved list places anything. One allow rule (the suite command)."""
-    return ["claude", "-p", "--session-id", sid, "--restricted", "--tools", "Bash", "--settings", r["settings"]["path"],
+BASELINE_OMIT_HOOKS = ("SessionEnd",)
+
+
+def baseline_settings(r, ev):
+    """The --settings file of a receiver's BASELINE session: the packet's settings file (its digest checked first)
+    without the hook events in BASELINE_OMIT_HOOKS, written into the receiver's evidence folder `ev`; returns its
+    record. v3.38.0 pre-tag proof (F-G22-6; principal ruling 2026-10-24, "kit: baseline skips hooks"): a member's own
+    SessionEnd hook (its wind-down) wrote a session note into the tree as the baseline session ended, so the baseline
+    read tree_unchanged false. The tree check is unchanged; only the baseline session stops running SessionEnd. The
+    migration session keeps every hook of the packet's file (route-b-restricted-hooks)."""
+    src = Path(r["settings"]["path"])
+    raw = src.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != r["settings"]["sha256"]:
+        raise ValueError(f"{r['aget']}: --settings file differs from the packet digest; re-prepare the packet")
+    hooks = json.loads(raw).get("hooks", {})
+    kept = {k: v for k, v in hooks.items() if k not in BASELINE_OMIT_HOOKS}
+    body = (json.dumps({"hooks": kept}, indent=2) + "\n").encode()
+    CI.contained_write(ev, "baseline_settings.json", body)
+    return {"path": str(Path(ev) / "baseline_settings.json"), "sha256": hashlib.sha256(body).hexdigest(),
+            "from": str(src), "from_sha256": r["settings"]["sha256"], "hook_events": sorted(kept),
+            "hook_events_omitted": sorted(set(hooks) & set(BASELINE_OMIT_HOOKS))}
+
+
+def baseline_command(r, sid, tools, deny, baseline_cmd, settings_path):
+    """a2 phase 0: the receiver's own suite, before the approved list places anything. One allow rule (the suite command).
+    `settings_path`: the baseline's own settings file (baseline_settings), required — the packet's file, which keeps
+    the member's SessionEnd hooks, is never a fallback (Codex SO2, FWK-R011)."""
+    if not settings_path or str(settings_path) == str(r["settings"]["path"]):
+        raise ValueError(f"{r['aget']}: a baseline session needs its own settings file (baseline_settings)")
+    return ["claude", "-p", "--session-id", sid, "--restricted", "--tools", "Bash", "--settings", str(settings_path),
             "--permission-mode", "dontAsk", "--permission-prompts", "none", "--allowedTools", f"Bash({baseline_cmd})",
             "--disallowedTools", *deny, "--output-format", "stream-json", "--verbose", "--max-turns", "4",
             r["baseline_prompt"]]
@@ -99,26 +126,45 @@ NO_PUSH = "no-push://disabled-by-launch-batch/"
 PUSH_PREFIXES = ("git@", "ssh://", "https://", "http://", "file://", "/", "~")
 
 
-# Carriage rows 70/72: variables whose names end in API_KEY are dropped inside the tool (no other token or secret is
-# removed), not by an `env -u ... python3` prefix on the command line. The prefix kept suites from making paid API
-# calls, but it also stopped the session-only allow rules in batch_rules.json (which match commands starting
-# `python3 scripts/migration_kit/...`) from matching. The claude sessions authenticate by login, not by these keys.
-NO_API_KEYS = re.compile(r"API_KEY$")
+# Row A8: the sole exception to copy_isolation.strip_credentials(), only for Claude login in sessions.
+# Member code started inside a session inherits this token too; suites launched by suite_env have no exception.
+SESSION_LOGIN_VARIABLES = ("CLAUDE_CODE_OAUTH_TOKEN",)
 
 
-def session_env():
+def session_env(run):
     """The environment for a batch session (B6 baseline, B8 migration, V3.7). A remote URL that starts with one of the
     seven PUSH_PREFIXES is rewritten for pushing to an unresolvable one through git's GIT_CONFIG_* variables, so nothing
-    is written into the receiver. NOT covered: a remote with an explicit `pushurl` (git ignores pushInsteadOf for that
-    remote), and any other URL form, for example git://... or user@host:... with a user other than git.
+    is written into the receiver. The empty GIT_ALLOW_PROTOCOL closes every git transport, including local paths
+    and explicit pushurl settings. Git reads the operator's normal configuration and identity. Shared strip_credentials()
+    removes credentials; an empty GH_CONFIG_DIR inside `run`, GH_PROMPT_DISABLED=1, an appended credential.helper
+    reset, GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never close inherited client login routes. NETRC names an empty
+    file inside `run` for clients such as requests. This writer creates the GH folder and checks it is empty.
+    `run` must name an existing evidence/run folder; no temporary run folder is supplied.
+    Limits: SESSION_LOGIN_VARIABLES explicitly retains CLAUDE_CODE_OAUTH_TOKEN for the Claude session's login.
+    Member code inside the session can still read it. HOME is retained: ~/.netrc read directly by curl and ~/.ssh
+    keys stay readable (ssh transport is closed by the protocol list; the files are not). These variables cannot
+    block macOS keychain access by other means, such as the security tool, other network clients, or code changing
+    its own environment.
     one receiver 2026-09-29 17:48: its suite ran its own wind-down inside the B6 session, which committed and pushed 7
     commits to its remote. B10's push is push_batch.py's own process and is unaffected."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("GIT_CONFIG_")
-           and not NO_API_KEYS.search(k)}
+    if run is None:
+        raise ValueError("session_env requires an explicit run folder")
+    env = _session_read_env(run)
+    CI.prepare_credential_files(run)
+    return env
+
+
+def _session_read_env(run):
+    """Name the session's environment without creating, listing or validating its credential files."""
+    env = CI.strip_credentials({k: v for k, v in os.environ.items()
+                                if k != "CLAUDECODE" and not k.startswith("GIT_CONFIG_")})
+    env.update({k: os.environ[k] for k in SESSION_LOGIN_VARIABLES if k in os.environ})
     for i, prefix in enumerate(PUSH_PREFIXES):
         env[f"GIT_CONFIG_KEY_{i}"] = f"url.{NO_PUSH}.pushInsteadOf"
         env[f"GIT_CONFIG_VALUE_{i}"] = prefix
     env["GIT_CONFIG_COUNT"] = str(len(PUSH_PREFIXES))
+    # The seven push rewrites stay at indices 0..6. The reset must follow them, never replace one.
+    CI.credential_boundary(env, run)
     # R1 (kit design pass, R1-T13): a push to a path the prefixes above cannot name (a relative path such as
     # ../remote.git) reached the remote. No transport is allowed in a session: git refuses every protocol, local
     # paths included. Stated limit: a member's test that clones, fetches or pushes, even to a local path, fails inside
@@ -127,10 +173,19 @@ def session_env():
     # `git-remote-none` on PATH still received the push. SESSION_ALLOW_PROTOCOL is the one value; ENV for code in
     # copies (a later stage) must reuse it.
     env["GIT_ALLOW_PROTOCOL"] = SESSION_ALLOW_PROTOCOL
+    # v3.38.0 pre-tag proof (F-G22-2): the kit reads a session's suite result from the Bash tool result, whose LAST
+    # lines carry the kit report line and pytest's count line. With the harness defaults, a result is captured to
+    # 30000 characters (a longer output lost its end, so 0 report lines) and a call is moved to the background after
+    # 120 s (the session then never saw the output). SESSION_TOOL_LIMITS raises both; the report checks are unchanged,
+    # so an output longer than the raised cap, or a run longer than the raised timeout, still reads INCONCLUSIVE.
+    env.update(SESSION_TOOL_LIMITS)
     return env
 
 
 SESSION_ALLOW_PROTOCOL = ""   # git's protocol whitelist, empty: git starts no transport, remote helpers included
+# Claude Code's own variables: BASH_MAX_OUTPUT_LENGTH is clamped to at most 150000; the timeout stays below LIMIT_S
+SESSION_TOOL_LIMITS = {"BASH_MAX_OUTPUT_LENGTH": "150000", "BASH_DEFAULT_TIMEOUT_MS": "3000000",
+                       "BASH_MAX_TIMEOUT_MS": "3000000"}
 
 
 def run_grouped(cmd, cwd, env, timeout):
@@ -188,7 +243,7 @@ def run_baseline(r, packet, evidence_root, stage, state=None):
     CI.contained_unlink(root, rel)
     status_before = CI.read_git(r["location"], "status", "--porcelain", text=True).stdout   # B166 finding 2
     sid = str(uuid.uuid4())
-    env = copy_session_env(r["location"]) if r.get("_copy_root") else session_env()   # R1-T2 (c)
+    env = copy_session_env(r["location"]) if r.get("_copy_root") else session_env(ev)   # R1-T2 (c)
     # B185 finding 1 (C2a7): a fresh kit report for this run, in the kit's evidence folder; every pytest the session
     # starts writes its outcome records there (result_binding.report_env)
     report = ev / "baseline_pytest_report.jsonl"
@@ -196,7 +251,8 @@ def run_baseline(r, packet, evidence_root, stage, state=None):
     token = RBND.new_report(report)
     env = RBND.report_env(env, report, token)
     suite_cmd = r.get("suite_cmd") or packet["baseline_cmd"]   # per-receiver suite command, when ruled (row 11)
-    cmd = baseline_command(r, sid, packet["tools"], packet["deny"], suite_cmd)
+    bset = baseline_settings(r, ev)     # F-G22-6: no member SessionEnd hook in the baseline session
+    cmd = baseline_command(r, sid, packet["tools"], packet["deny"], suite_cmd, bset["path"])
     started = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     if state is not None:
         state["session_started"] = True
@@ -208,6 +264,7 @@ def run_baseline(r, packet, evidence_root, stage, state=None):
     status_after = CI.read_git(r["location"], "status", "--porcelain", text=True).stdout
     complete = bool(parsed and parsed["summary"] and parsed.get("complete"))   # R2-T14: not a truncated output
     doc = {"aget": r["aget"], "session_id": sid, "started": started, "head": head, "command": suite_cmd,
+           "settings": bset,
            "summary": (parsed or {}).get("summary"), "failures": (parsed or {}).get("failures"),
            "failure_events": (parsed or {}).get("failure_events"), "selection": (parsed or {}).get("selection"),
            "result_source": {"report": str(report), "report_sha256": file_sha(report),
@@ -290,9 +347,12 @@ def copy_session_env(copy_root):
     copy. Checked under itself before it is returned (env_route_refusal(): the copy's push routes resolve only to the
     dead scheme, closed). A hook that runs is the copy's; LINKS, asked before the launch and again by the after-run
     check (--copy-run), requires every link under the copy to resolve inside its run folder. Raises
-    ContainmentRefused."""
+    ContainmentRefused. The session_env() login exception and its member-code/keychain limits apply here too."""
+    base = session_env(Path(copy_root).parent)
     env = CI.contained_env(Path(copy_root).parent, copy_root, SESSION_ALLOW_PROTOCOL, hooks="copy",
-                           base=session_env())
+                           base=base)
+    # contained_env strips all credentials again; retain only the session's already declared login exception.
+    env.update({k: base[k] for k in SESSION_LOGIN_VARIABLES if k in base})
     why = CI.hooks_path_refusal(copy_root, Path(copy_root).parent, env)   # clause 6(c): the hooks git will run
     if why:
         raise CI.ContainmentRefused(f"under the contained environment: {why}")
@@ -308,12 +368,15 @@ def copy_run_of(r):
 _same_folder, folders_overlap, GIT_LOCATION_VARS = CI.same_folder, CI.folders_overlap, CI.GIT_LOCATION_VARS
 
 
-def git_identity_refusal(folder, env=None):
-    """copy_isolation.git_identity_refusal() with the environment a batch session gets (session_env() unless `env`
-    is given): why git, run in this folder, would act on a repository or working tree other than the folder's own,
+def git_identity_refusal(folder, env=None, *, run=None):
+    """copy_isolation.git_identity_refusal() with a read-only session environment unless `env` is given:
+    why git would act on another repository or working tree,
     or None (F-4, independent review 2026-10-02: a copy with its own .git folder whose `core.worktree` named the
     member made `git checkout` in the copy rewrite the member's file)."""
-    return CI.git_identity_refusal(folder, session_env() if env is None else env)
+    # This check may inspect a live member under ~/github. Share the session's variables, but never call its
+    # writer or prepare/inspect .kit-env, even when run is supplied. Without run, folder only anchors unused
+    # credential paths; choosing folder.parent must never create files beside a live member.
+    return CI.git_identity_refusal(folder, _session_read_env(folder if run is None else run) if env is None else env)
 
 
 def copy_root_refusal(copy_root, location, packet_sha, aget, siblings=()):
@@ -336,7 +399,7 @@ def copy_root_refusal(copy_root, location, packet_sha, aget, siblings=()):
         return (f"--copy-root {cr} shares its .git folder with {aget}'s own folder {loc} (a linked .git); "
                 "a rehearsal copy has its own")
     run = cr.parent if siblings else cr         # B162 finding 2: the whole run, siblings included, is walked
-    why = CI.link_refusal(run, run) or git_identity_refusal(cr)
+    why = CI.link_refusal(run, run) or git_identity_refusal(cr, run=cr.parent)
     if why:
         return f"--copy-root: {why}"
     marker = cr / ".git" / COPY_MARKER
@@ -388,6 +451,12 @@ def run_one(r, packet, evidence_root, state=None):
     why = launch_rules_refusal(r, packet)   # D2 (R3): before anything is started for this receiver
     if why:
         raise LaunchRulesDiffer(why)
+    for item in r.get("items", []):
+        if item["op"].startswith("adaptation-"):
+            import receiver_adaptations as RA
+            why = RA.precondition(r["location"], item)
+            if why:
+                raise LaunchRulesDiffer(f"{r['aget']}: {why}")
     ev = evidence_root / r["aget"]
     ev.mkdir(parents=True, exist_ok=True)
     sid = str(uuid.uuid4())
@@ -410,7 +479,7 @@ def run_one(r, packet, evidence_root, state=None):
                                                        "baseline_sha256": baseline_sha,
                                                        "snapshot_sha256": snapshot_sha}, indent=2) + "\n")
     # R1-T2 (c): built and checked before the watcher starts, so a refused environment starts nothing
-    env = copy_session_env(r["location"]) if r.get("_copy_root") else session_env()
+    env = copy_session_env(r["location"]) if r.get("_copy_root") else session_env(ev)
     # B185 finding 1 (C2a7): F reads the session's suite runs from a fresh kit report, never from display text
     report = ev / "session_pytest_report.jsonl"
     report.unlink(missing_ok=True)
@@ -512,7 +581,12 @@ def launch_refusals(r):
         except IM.UnknownClassification as e:
             out.append(f"UNKNOWN CLASSIFICATION: {e}")
             continue
-        if i.get("op") in ("write", "write-upstream"):
+        if i["op"].startswith("adaptation-"):
+            import receiver_adaptations as RA
+            why = RA.precondition(loc, i)
+            if why:
+                out.append(f"{r['aget']}: {why}")
+        elif i.get("op") in ("write", "write-upstream", "write-delivered"):
             out += CI.write_refusals(loc, [(i["path"], None if i.get("placed_by") else i.get("pre"))])
         elif i.get("op") == "delete" and os.path.lexists(loc / i["path"]):
             why = CI.destination_refusal(loc, i["path"], "delete")

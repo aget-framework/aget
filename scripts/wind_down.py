@@ -268,26 +268,36 @@ def run_health_check(agent_path: Path, verbose: bool = False) -> Dict[str, Any]:
                 data = json.loads(result.stdout)
                 status = data.get('status', 'unknown')
                 summary = data.get('summary', {})
+                # A skipped check verified nothing: it is reported, never counted in
+                # the denominator (absorbed from the v3.34 delivered repair).
+                skipped = summary.get('skipped', 0)
+                verified_total = summary.get('total', 0) - skipped
                 # Canonical warning/error reports use exits 1/2. A crash or
                 # disagreement after printing JSON must not become a clean close.
+                # The skipped count is carried whenever the report carries one (0 included),
+                # so a report that says nothing about skips keeps v3.37.0's exact shape.
+                skip_field = {'checks_skipped': skipped} if 'skipped' in summary else {}
                 if result.returncode != 0 and result.returncode != {'warning': 1, 'error': 2}.get(status):
                     return {
                         'status': 'error',
                         'checks_passed': summary.get('passed', 0),
-                        'checks_total': summary.get('total', 0),
+                        'checks_total': verified_total,
+                        **skip_field,
                         'warnings': summary.get('warnings', 0),
                         'errors': max(1, summary.get('errors', 0)),
                         'message': f'Health check failed with exit code {result.returncode} '
                                    f'(JSON status: {status})',
                     }
-                no_observations = summary.get('total', 0) <= 0
+                no_observations = verified_total <= 0
                 return {
                     'status': 'unknown' if status == 'healthy' and no_observations else status,
                     'checks_passed': summary.get('passed', 0),
-                    'checks_total': summary.get('total', 0),
+                    'checks_total': verified_total,
+                    **skip_field,
                     'warnings': summary.get('warnings', 0),
                     'errors': summary.get('errors', 0),
-                    'message': 'Health check produced no observations' if no_observations else '',
+                    'message': ('Health check produced no observations' if no_observations and not skipped else
+                                'Health check produced no verified observations' if no_observations else ''),
                 }
             except json.JSONDecodeError:
                 pass
@@ -482,6 +492,11 @@ def create_session_file(agent_path: Path, data: Dict[str, Any],
     session_file = sessions_dir / f"{session_id}.md"
 
     trigger = "MANDATORY (pending work detected)" if mandatory else "voluntary"
+    pending_items = data.get('pending_work') or []
+    pending_markdown = (
+        '\n'.join(f"- {item}" for item in pending_items)
+        if pending_items else "None."
+    )
 
     content = f"""---
 # Session Metadata Standard v1.0
@@ -503,7 +518,7 @@ status: completed
 
 ## Pending Work
 
-{data.get('pending_work', [])}
+{pending_markdown}
 
 ---
 
@@ -548,8 +563,17 @@ def get_wind_down_data(agent_path: Path,
         data['session']['started'] = current['started']
         try:
             started = datetime.fromisoformat(current['started'])
-            data['session']['duration_seconds'] = int((now - started).total_seconds())
-        except ValueError:
+            # `now` is naive (datetime.now()); `started` may be either. A seat that
+            # writes an offset-aware `started` — e.g. an agent stamping
+            # 2026-08-10T00:05:11-07:00 into session_state.json — used to crash the
+            # whole wind-down with TypeError, because the except below caught only
+            # ValueError. Normalize to a common frame instead of assuming one.
+            # (2026-08-10: this is the same mixed-awareness defect that produces
+            # out-of-order entries in sessions/FRICTION_LEDGER.md — 258 naive /
+            # 28 offset-aware / 4 UTC-Z across 290 entries. Same root, two symptoms.)
+            reference = now if started.tzinfo is None else now.astimezone()
+            data['session']['duration_seconds'] = int((reference - started).total_seconds())
+        except (ValueError, TypeError):
             pass
 
     # L021 Check 2: Sanity check (CAP-SESSION-012)
@@ -674,6 +698,8 @@ def format_human_output(data: Dict[str, Any]) -> str:
     else:
         lines.append(f"Health Gate: {status.upper()}")
 
+    if health.get('checks_skipped', 0):
+        lines.append(f"Health checks skipped: {health['checks_skipped']} (not verified)")
     lines.append("")
 
     # Pending work
