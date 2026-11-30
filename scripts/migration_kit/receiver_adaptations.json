@@ -1,0 +1,11 @@
+{
+  "v3.38.0": [
+    {
+      "id": "A3-health-stub-retarget",
+      "path": "tests/test_wave_repairs.py",
+      "function": "test_wind_down_preserves_verified_denominator_and_skips",
+      "old": "    monkeypatch.setattr(wd.subprocess, 'run', lambda *args, **kwargs:",
+      "new": "    monkeypatch.setattr(wd if hasattr(wd, 'run_health_process') else wd.subprocess, 'run_health_process' if hasattr(wd, 'run_health_process') else 'run', lambda *args, **kwargs:"
+    }
+  ]
+}

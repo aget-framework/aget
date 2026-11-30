@@ -36,7 +36,7 @@ What it does, and what it refuses (R4 all-or-nothing apply; R1 containment at th
   that writes, renames or moves a folder in the Aget. A folder the writer has opened can be moved out of the Aget by
   another process; the writer re-walks to it immediately before each act (each mkdir, temp file, rename, unlink and
   rmdir), which narrows that window and does not close it: a move after the last re-walk is not seen.
-- Writes `write` / `write-upstream` entries (the bytes their `source` names, verified against `source_sha256`), a
+- Writes `write` / `write-upstream` / `write-delivered` entries (their `source` bytes, verified against `source_sha256`), a
   `replace-line` entry (the single old `@aget-version` line) and a `rewrite-claude-ignore` entry (the single bare
   `.claude/` line). Writes nothing for `hold`, `hold-line` or `noop` entries; a `noop` file is still read and checked, including its release executable bit when it names a payload source.
   A wrong-bit payload noop refuses with RELEASE MODE MISMATCH; re-prepare to list the mode-only protected write.
@@ -65,7 +65,7 @@ HERE = Path(__file__).resolve().parent
 # BIND (R1-T7): a list entry's location must be the location this register records for its Aget, or lie inside the
 # run folder a rehearsal names with --run
 REGISTER = R.ROOT / ".aget" / "fleet" / "FLEET_STATE.yaml"
-WRITE_OPS = ("write", "write-upstream", "replace-line", "rewrite-claude-ignore")
+WRITE_OPS = ("write", "write-upstream", "write-delivered", "replace-line", "rewrite-claude-ignore")
 # R3: the closed set of ops this script understands; any other is refused at the plan.
 APPLY_OPS = WRITE_OPS + ("noop", "hold", "hold-line", "unsafe")
 OLD_LINE, NEW_LINE = f"@aget-version: {R.FROM}", f"@aget-version: {R.TO}"
@@ -172,7 +172,7 @@ def plan_aget(entry):
         elif op["op"] == "rewrite-claude-ignore":
             new = rewrite_claude_ignore(cur.decode()) if cur is not None else None
             data = new.encode() if new is not None else None
-        else:                                # write, write-upstream (APPLY_OPS)
+        else:                                # write, write-upstream, write-delivered (APPLY_OPS)
             source = release_bytes(op["source"], with_mode=True)
             data = source[0] if source is not None else None
             if data is not None and sha(data) != op["source_sha256"]:
@@ -258,7 +258,7 @@ def apply_one(entry, actions, pre, run=None):
                 "why": why or "the plan made again differs from Phase A's; the Aget changed after it was planned"}, None
     modes = {}
     for op in entry["ops"]:
-        if op["op"] in ("write", "write-upstream"):
+        if op["op"] in ("write", "write-upstream", "write-delivered"):
             source = release_bytes(op["source"], with_mode=True)
             if source is None or sha(source[0]) != op["source_sha256"]:
                 return {"aget": entry["aget"], "result": "REFUSED", "why": f"SOURCE MISMATCH: {op['source']}"}, None

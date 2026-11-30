@@ -803,7 +803,7 @@ def test_b152_5_the_settings_watcher_is_stopped_when_the_session_run_raises(tmp_
     (ev / r["aget"]).mkdir(parents=True)
     (ev / r["aget"] / "settings_snapshot_pre.json").write_text("{}\n")
     monkeypatch.setattr(LB.subprocess, "Popen", lambda *a, **k: watch)
-    monkeypatch.setattr(LB, "copy_session_env", lambda loc: LB.session_env())   # E2g: not this test's subject
+    monkeypatch.setattr(LB, "copy_session_env", lambda loc: LB.session_env(ev))   # E2g: not this test's subject
     monkeypatch.setattr(LB.time, "sleep", lambda *a: None)
 
     def fail(*a, **k):
@@ -850,7 +850,7 @@ def test_b153_2_the_watcher_is_stopped_during_its_startup_delay(tmp_path, monkey
     (ev / r["aget"] / "settings_snapshot_pre.json").write_text("{}\n")
     watch = _FakeWatcher()
     monkeypatch.setattr(LB.subprocess, "Popen", lambda *a, **k: watch)
-    monkeypatch.setattr(LB, "copy_session_env", lambda loc: LB.session_env())   # E2g: not this test's subject
+    monkeypatch.setattr(LB, "copy_session_env", lambda loc: LB.session_env(ev))   # E2g: not this test's subject
 
     def fail(seconds):
         if seconds == 2:

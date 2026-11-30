@@ -248,6 +248,143 @@ def verdict_bound_to_launch(verdict_doc, launch, aget):
     return None
 
 
+# --- separate accepted-loss pass-to-proceed (REQ-V338-003, REQ-V338-035; rawKit verdict stays FAIL) ----------------
+
+LOSS_REVIEW_SCHEMA = "attended-loss-review/v1"
+_LOSS_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_NON_LOSS_BUCKETS = ("A", "B", "C", "E", "F", "G", "inconclusive")
+
+
+def canonical_loss_report_sha256(report):
+    """Canonical SHA-256 of a `lost_member_lines` entry, matching `lost_line_review.report()` (excludes `report_sha256`
+    and `principal_lines`)."""
+    body = {k: v for k, v in report.items() if k not in ("report_sha256", "principal_lines")}
+    return sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
+
+
+def loss_only_eligible(doc, *, aget=None, head=None, attempt=None, packet_sha256=None):
+    """(required_pairs, None) when `doc` is an after-run `FAIL` caused exclusively by bound `attended-loss-review/v1`
+    byte-line losses, with zero non-loss D items, zero A/B/C/E/F/G findings, and zero inconclusive items; else
+    `(None, reason)`. Raw `doc["verdict"]` remains `"FAIL"`."""
+    if not isinstance(doc, dict):
+        return None, "after-run verdict is not an object"
+    if doc.get("verdict") != "FAIL":
+        return None, f"after-run verdict is {doc.get('verdict')!r}, not 'FAIL'"
+    for bucket in _NON_LOSS_BUCKETS:
+        val = doc.get(bucket)
+        if not isinstance(val, list) or val:
+            return None, f"non-loss check bucket {bucket} is non-empty or invalid"
+    d_items = doc.get("D")
+    d_non_loss = doc.get("D_non_loss")
+    reviews = doc.get("D_loss_review")
+    reports = doc.get("lost_member_lines")
+    if not isinstance(d_items, list) or not d_items:
+        return None, "bucket D has no loss findings"
+    if not isinstance(d_non_loss, list) or d_non_loss:
+        return None, "D_non_loss is non-empty or missing"
+    if not isinstance(reviews, list) or not reviews or not isinstance(reports, list) or not reports:
+        return None, "loss-review metadata (D_loss_review / lost_member_lines) is missing or empty"
+    seen_indices = set()
+    for rev in reviews:
+        if not isinstance(rev, dict):
+            return None, "D_loss_review entry is not an object"
+        idx = rev.get("D_index")
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx in seen_indices or not (0 <= idx < len(d_items)):
+            return None, "D_loss_review has an invalid or duplicate D_index"
+        if not isinstance(rev.get("message"), str) or d_items[idx] != rev["message"]:
+            return None, "D_loss_review message does not match D[D_index]"
+        if (not isinstance(rev.get("path"), str) or not rev["path"]
+                or not _LOSS_HEX64.fullmatch(str(rev.get("report_sha256") or ""))
+                or not isinstance(rev.get("line_ids"), list) or not rev["line_ids"]
+                or not all(isinstance(lid, str) and _LOSS_HEX64.fullmatch(lid) for lid in rev["line_ids"])
+                or len(set(rev["line_ids"])) != len(rev["line_ids"])):
+            return None, "D_loss_review entry has malformed digests or duplicate line_ids"
+        seen_indices.add(idx)
+    if seen_indices != set(range(len(d_items))):
+        return None, "bucket D contains unindexed non-loss findings"
+    non_empty_reports = []
+    for rep in reports:
+        if not isinstance(rep, dict) or rep.get("schema") != LOSS_REVIEW_SCHEMA:
+            return None, "lost_member_lines entry has unsupported schema"
+        if rep.get("automatic_acceptance") is not False:
+            return None, "lost_member_lines entry does not keep automatic_acceptance=False"
+        rep_sha = rep.get("report_sha256")
+        if not isinstance(rep_sha, str) or not _LOSS_HEX64.fullmatch(rep_sha):
+            return None, "lost_member_lines entry has invalid report_sha256"
+        if canonical_loss_report_sha256(rep) != rep_sha:
+            return None, f"lost_member_lines report_sha256 mismatch on {rep.get('path')!r}"
+        b = rep.get("binding")
+        if not isinstance(b, dict):
+            return None, "lost_member_lines entry lacks binding"
+        if aget is not None and b.get("aget") != aget:
+            return None, f"loss report names member {b.get('aget')!r}, not {aget!r}"
+        if attempt is not None and b.get("attempt") != attempt:
+            return None, f"loss report names attempt {b.get('attempt')!r}, not {attempt!r}"
+        if packet_sha256 is not None and b.get("packet_sha256") != packet_sha256:
+            return None, "loss report packet_sha256 differs from packet"
+        if head is not None and rep.get("head_commit") != head:
+            return None, f"loss report head_commit {str(rep.get('head_commit'))[:8]} differs from {str(head)[:8]}"
+        lines = rep.get("lines")
+        if not isinstance(lines, list):
+            return None, "lost_member_lines lines is not a list"
+        if lines:
+            if not all(isinstance(ln, dict) and isinstance(ln.get("line_id"), str)
+                       and _LOSS_HEX64.fullmatch(ln["line_id"]) for ln in lines):
+                return None, "lost_member_lines row has invalid line_id"
+            non_empty_reports.append(rep)
+    if len(non_empty_reports) != len(reviews):
+        return None, "non-empty lost_member_lines count differs from D_loss_review"
+    required = []
+    seen_pairs = set()
+    for rep, rev in zip(non_empty_reports, reviews):
+        rep_ids = [ln["line_id"] for ln in rep["lines"]]
+        if (rep.get("path"), rep["report_sha256"], rep_ids) != (rev["path"], rev["report_sha256"], rev["line_ids"]):
+            return None, f"lost_member_lines and D_loss_review disagree on {rev.get('path')!r}"
+        for lid in rep_ids:
+            pair = (rep["report_sha256"], lid)
+            if pair in seen_pairs:
+                return None, "duplicate (report_sha256, line_id) in loss report"
+            seen_pairs.add(pair)
+            required.append(pair)
+    return required, None
+
+
+def proceed_pass(doc, accepted_losses=None, *, aget=None, head=None, attempt=None, packet_sha256=None):
+    """Return (mode, '') when the receiver may proceed past the after-run verdict check (`'PASS'` or
+    `'ACCEPTED_LOSS_PASS'`), or `(None, reason)` when it must be refused. Never mutates `doc` or `SUCCESS`."""
+    verdict = doc.get("verdict") if isinstance(doc, dict) else None
+    if verdict in SUCCESS["after_run_verdict"]:
+        return "PASS", ""
+    if accepted_losses is None:
+        return None, f"after-run check {verdict}"
+    required, why = loss_only_eligible(doc, aget=aget, head=head, attempt=attempt, packet_sha256=packet_sha256)
+    if why:
+        return None, why
+    if not isinstance(accepted_losses, list) or not accepted_losses:
+        return None, "no accepted-loss receipts recorded"
+    req_set = set(required)
+    covered = set()
+    seen_line_ids = set()
+    for row in accepted_losses:
+        if not isinstance(row, dict):
+            return None, "accepted-loss receipt is not an object"
+        if row.get("decision") != "accept-loss":
+            return None, f"loss decision {row.get('decision')!r} is not 'accept-loss'"
+        if aget is not None and row.get("aget") != aget:
+            return None, f"accepted-loss receipt is for {row.get('aget')!r}, not {aget!r}"
+        pair = (row.get("report_sha256"), row.get("line_id"))
+        if pair[1] in seen_line_ids or pair in covered:
+            return None, f"duplicate or conflicting receipt for line {str(pair[1])[:12]}"
+        if pair not in req_set:
+            return None, f"accepted-loss receipt {str(pair[1])[:12]} is not in this run's loss report"
+        seen_line_ids.add(pair[1])
+        covered.add(pair)
+    missing = [lid for rep_sha, lid in required if (rep_sha, lid) not in covered]
+    if missing:
+        return None, f"{len(missing)} of {len(required)} lost line(s) lack an accept-loss receipt ({missing[0][:12]})"
+    return "ACCEPTED_LOSS_PASS", ""
+
+
 # --- the receipt grammar (R2 clause 4, receiver terminal; design read 1, D-5) ------------------------------------
 
 HEADING = re.compile(r"^## Attempt ([A-Za-z0-9._-]+)(?: \([^)]*\))?\s*$")
@@ -562,8 +699,30 @@ WITNESS_KEYS = frozenset({"roots", "ignored", "python_files", "python_classes", 
 PER_FILE = "per_file"
 
 
-def _invocation(rows, inv, child=False, policy=None, approved=()):
-    """(events, None) for one complete pytest invocation in the report, else (None, why)."""
+def policy_with_release_producers(policy, selection, release_producers):
+    """I158 (impact's decision log, 2026-10-25; F-G22-10, FWK-R031): a run's selection witness that differs from the
+    baseline's standing policy only by producers ADDED, each a test producer file the release itself placed with its
+    release bytes (`release_producers`: paths the caller verified at HEAD and in the working tree against the
+    release digest), is compared with the policy plus those producers. Any other key's difference, a producer
+    removed, or an added producer not in `release_producers` (a member-added conftest, an edited placed one) leaves
+    the policy as it is, so the run still refuses. The R17 approval stays the baseline's own selection digest."""
+    if not (release_producers and isinstance(policy, dict) and isinstance(selection, dict)
+            and set(policy) == WITNESS_KEYS and set(selection) == WITNESS_KEYS):
+        return policy
+    if any(selection.get(k) != policy.get(k) for k in WITNESS_KEYS if k != "producers"):
+        return policy
+    run_p, base_p = selection.get("producers"), policy.get("producers")
+    if not isinstance(run_p, list) or not isinstance(base_p, list):
+        return policy
+    added = set(run_p) - set(base_p)
+    if set(base_p) - set(run_p) or not added or not added <= set(release_producers):
+        return policy
+    return {**policy, "producers": sorted(set(base_p) | added)}
+
+
+def _invocation(rows, inv, child=False, policy=None, approved=(), release_producers=()):
+    """(events, None) for one complete pytest invocation in the report, else (None, why). With `release_producers`,
+    the policy admits test producers the release placed (I158, policy_with_release_producers)."""
     mine = [r for r in rows if r.get("inv") == inv]
     starts = [r for r in mine if r.get("rec") == "start"]
     fins = [r for r in mine if r.get("rec") == "finish"]
@@ -618,17 +777,19 @@ def _invocation(rows, inv, child=False, policy=None, approved=()):
     if isinstance(policy, dict) and not policy:   # C2c (C2a12 pre-read; B195/B196 owed): no witness = no policy
         return None, (f"invocation {inv[:8]} is judged against a baseline that holds no selection witness, so its "
                       f"population cannot be compared")
+    standing = policy                   # I158: the baseline's own policy, whose digest an R17 approval names
+    policy = policy_with_release_producers(policy, fins[0]["selection"], release_producers)
     if isinstance(policy, dict) and policy and fins[0]["selection"] != policy:
         diff = sorted(k for k in set(policy) | set(fins[0]["selection"] or {})
                       if (fins[0]["selection"] or {}).get(k) != policy.get(k))
         return None, (f"invocation {inv[:8]}'s selection differs from the baseline's standing policy "
                       f"({', '.join(diff)[:120]})")
     if (fins[0]["narrowed"] and isinstance(policy, dict) and policy and fins[0]["selection"] == policy
-            and selection_digest(policy) not in set(approved or ())):
+            and selection_digest(standing) not in set(approved or ())):
         # weekly-train:R17: a narrowed population equal to the baseline's counts only with a recorded approval of
         # that selection; recording a witness is not approving it
         return None, (f"invocation {inv[:8]} collected a narrowed population ({'; '.join(fins[0]['narrowed'])[:120]}) "
-                      f"with no recorded approval of its selection {selection_digest(policy)[:12]} "
+                      f"with no recorded approval of its selection {selection_digest(standing)[:12]} "
                       f"(record_authority.py --policy, weekly-train:R17)")
     if (fins[0]["narrowed"] and policy == "baseline" and fins[0]["selection"]
             and selection_digest(fins[0]["selection"]) not in set(approved or ())):
@@ -677,7 +838,8 @@ def selection_digest(selection):
     return hashlib.sha256(json.dumps(selection, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def report_failures(path, token, text, outcomes=False, exit_code=None, policy=None, approved=()):
+def report_failures(path, token, text, outcomes=False, exit_code=None, policy=None, approved=(),
+                    release_producers=()):
     """The failing test ids of one run, from the kit's report (not from display text), as (ids, reason, events):
     `ids` the sorted distinct node ids with a failed outcome in any phase (collect included); `events` every failed
     (nodeid, phase) record, kept for the record; `reason` None only when the result is complete:
@@ -742,7 +904,8 @@ def report_failures(path, token, text, outcomes=False, exit_code=None, policy=No
     for inv in invs:
         pol = (child_policy[inv] if child_policy else policy if policy in ("record", "baseline") else None) \
             if kind == "runner" else policy
-        got, why = _invocation(rows, inv, child=kind == "runner", policy=pol, approved=approved)
+        got, why = _invocation(rows, inv, child=kind == "runner", policy=pol, approved=approved,
+                               release_producers=release_producers)
         if why:
             return [], why, []
         events += got
@@ -995,6 +1158,11 @@ def _program_at(ws, i):
     return None
 
 
+# F-G22-9 (G2.2 round 8, Claude Code 2.1.310): transcript records that copy a request's messages for diagnosis, never a
+# call the session made. Each copies calls and results already recorded as executed, under the same tool ids.
+DIAGNOSTIC_COPIES = frozenset({"api-request-blob"})
+
+
 def last_call_output(stream_text, matches, bash_only=False, mentions=None, with_error=False):
     """(output, None) for the LAST tool call in a session stream or transcript whose command `matches`, or (None,
     why). B190 finding 1, by class (the one reader for F and the baseline producer): the output is the result whose
@@ -1011,6 +1179,7 @@ def last_call_output(stream_text, matches, bash_only=False, mentions=None, with_
     ids, calls, results, last, after, err, noid, sessions, early = {}, set(), {}, None, None, {}, False, set(), []
     unnamed = False         # C2a12 (C2a11 pre-read 5): a call or result whose event names no session
     seq = []                # D2 (B199 finding 2): the calls in transcript order
+    cmds, stray = {}, None  # F-G22-9: each executed call's command, and the first copy that copies no executed call
     for line in (stream_text or "").splitlines():
         try:
             ev = json.loads(line)
@@ -1026,6 +1195,17 @@ def last_call_output(stream_text, matches, bash_only=False, mentions=None, with_
                                                                     or ev.get("sessionId") is None
                                                                     and ev.get("session_id") is None):
             unnamed = True
+        if isinstance(ev, dict) and ev.get("type") in DIAGNOSTIC_COPIES:
+            # F-G22-9 (G2.2 round 8): a copy is not a call and is not counted, but it must copy a call (or a result
+            # of a call) recorded before it, with the same command; anything else is a transcript the kit cannot read
+            for b in content if isinstance(content, list) else []:
+                if not isinstance(b, dict) or b.get("type") not in ("tool_use", "tool_result") or stray:
+                    continue
+                cid = b.get("id") if b.get("type") == "tool_use" else b.get("tool_use_id")
+                if not (isinstance(cid, str) and cid in ids) or (
+                        b.get("type") == "tool_use" and (b.get("input") or {}).get("command") != cmds.get(cid)):
+                    stray = repr(cid)[:14]
+            continue
         for b in content if isinstance(content, list) else []:
             if not isinstance(b, dict):
                 continue
@@ -1036,6 +1216,7 @@ def last_call_output(stream_text, matches, bash_only=False, mentions=None, with_
                 ids[b.get("id")] = ids.get(b.get("id"), 0) + 1
                 seq.append(b.get("id"))
                 cmd = (b.get("input") or {}).get("command")
+                cmds.setdefault(b.get("id"), cmd)
                 if not isinstance(cmd, str) or (bash_only and b.get("name") != "Bash"):
                     continue
                 if matches(cmd):
@@ -1067,6 +1248,8 @@ def last_call_output(stream_text, matches, bash_only=False, mentions=None, with_
         return no("a tool call or result names no session (sessionId missing or null)")
     if any(n != 1 for n in ids.values()):
         return no("a tool call id is used by more than one call")
+    if stray:
+        return no(f"a diagnostic copy in the transcript copies no call recorded before it ({stray})")
     if early:
         return no(f"a tool result arrives before its call, or has none ({str(early[0])[:12]})")
     if last is None:

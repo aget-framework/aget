@@ -111,7 +111,7 @@ def rehearse(name, packet_path, packet, wl, scratch, packet_sha=None, ev=None):
     # folder, holds it or lies inside it (a --scratch that is the folder holding the members makes scratch/<name> the
     # member itself).
     doomed = copy.parent if copy.parent != scratch else copy
-    why = CI.env_refusal(LB.session_env())
+    why = CI.env_refusal()
     if why:
         return f"copy not made: {why}; nothing was removed"
     if LB.folders_overlap(doomed, r["location"]):
@@ -131,7 +131,7 @@ def rehearse(name, packet_path, packet, wl, scratch, packet_sha=None, ev=None):
         if not src.is_dir() or copy.parent.resolve() not in target.parents:
             return f"sibling {rel_path!r} unavailable"
         subprocess.run(["cp", "-a", str(src), str(target)], check=True)
-        why = CI.isolate(target, "no-push", LB.session_env(), run=copy.parent)   # remotes kept, pushing closed
+        why = CI.isolate(target, "no-push", LB.session_env(copy.parent), run=copy.parent)   # remotes kept, pushing closed
         if why:
             return f"copy not usable, nothing applied or launched: sibling {rel_path!r}: {why}"
     # F-4: `cp -a` copies the member's git settings too. Before any git command, the apply or a launch in the copy,

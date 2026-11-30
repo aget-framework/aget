@@ -1,11 +1,11 @@
 # AGET Migration Specification
 
-**Version**: 1.6.0
+**Version**: 1.7.0
 **Status**: Active
 **Category**: Standards (Lifecycle Management)
 **Format Version**: 1.2
 **Created**: 2025-12-27
-**Updated**: 2026-02-20
+**Updated**: 2026-11-30
 **Author**: aget-framework
 **Location**: `aget/specs/AGET_MIGRATION_SPEC.md`
 
@@ -671,6 +671,19 @@ The SYSTEM shall classify artifacts by lineage before drift analysis during migr
 
 ---
 
+### CAP-MIG-020: Delivered-Version Recognition
+
+| ID | Pattern | Statement |
+|----|---------|-----------|
+| CAP-MIG-020-01 | ubiquitous | The migration kit SHALL treat the bytes recorded in the Off-Release Delivery register (CAP-REL-038-01) as framework versions of their path, alongside every released version, when classifying a receiver file. |
+| CAP-MIG-020-02 | conditional | IF a receiver file's SHA-256 equals a registered delivered version, THEN the kit SHALL classify it as framework-authored (replaceable with the target release's file, nothing receiver-authored lost), not as receiver-held. |
+| CAP-MIG-020-03 | ubiquitous | Recognition SHALL be by exact digest only; partial or line-level resemblance to a delivered version SHALL NOT excuse a receiver's lines. |
+| CAP-MIG-020-04 | ubiquitous | The after-run check SHALL report each file replaced under CAP-MIG-020-02 with the matched register entry, so the replacement is reviewable. |
+
+**Relationship to CAP-MIG-018**: CAP-MIG-018 preserves artifacts of a *different* lineage; CAP-MIG-020 establishes that a delivered file is of the *framework's* lineage, so it is not misclassified as a receiver extension.
+
+---
+
 ## Authority Model
 
 ```yaml
@@ -844,6 +857,8 @@ theoretical_basis:
 | V-MIG-007 | CAP-MIG-006-03a | automated | Behavioral validation: wake_up.py executes without error post-migration |
 | V-MIG-008 | CAP-MIG-004-05 | manual | User approval required before execute phase |
 | V-MIG-009 | CAP-MIG-001-04 | manual | Fleet migration uses pilot phase before full rollout |
+| V-MIG-020a | CAP-MIG-020-02 | automated | A receiver file equal to a registered delivered version classifies as replaceable (`write-delivered`); one changed byte classifies as `hold` |
+| V-MIG-020b | CAP-MIG-020-03 | automated | Negative control: a receiver file sharing every line with the delivered version but reordered classifies as `hold` |
 
 ### Validation Commands
 
@@ -905,8 +920,8 @@ graduation:
 
 ---
 
-*AGET Migration Specification v1.6.0*
+*AGET Migration Specification v1.7.0*
 *Format: AGET_SPEC_FORMAT v1.2 (EARS + SKOS)*
 *Part of v3.0.0 Lifecycle Management - Gap C3*
-*Enhanced: CAP-MIG-014 (legacy handling), CAP-MIG-015 (behavioral validation), CAP-MIG-017 (remote supervisor), CAP-MIG-018 (lineage classification)*
+*Enhanced: CAP-MIG-014 (legacy handling), CAP-MIG-015 (behavioral validation), CAP-MIG-017 (remote supervisor), CAP-MIG-018 (lineage classification), CAP-MIG-020 (delivered-version recognition)*
 *"Controlled transitions enable safe evolution."*

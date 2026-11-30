@@ -812,6 +812,269 @@ def _git_repo(loc, files):
     return g
 
 
+@pytest.fixture
+def classify_merge(tmp_path, monkeypatch):
+    """Classify a receiver against real FROM/TO template tags using the existing repository helper."""
+    def classify(old, current, new):
+        path = "scripts/x.py"
+        template = tmp_path / "template-x-aget"
+        g = _git_repo(template, {path: old} if old is not None else {"README.txt": "base\n"})
+        g("tag", PL.R.FROM_TAG)
+        (template / path).parent.mkdir(parents=True, exist_ok=True)
+        (template / path).write_text(new)
+        g("add", path)
+        g("commit", "--allow-empty", "-qm", "release")
+        g("tag", PL.R.TO_TAG)
+        receiver = tmp_path / "receiver"
+        (receiver / path).parent.mkdir(parents=True)
+        (receiver / path).write_text(current)
+        upstream = {ln.strip() for text in (old or "", new) for ln in text.splitlines()}
+        upstream.add("historical upstream line")
+        monkeypatch.setattr(PL.P, "UPSTREAM", {})
+        monkeypatch.setattr(PL.P, "upstream_line_set", lambda _: upstream)
+        monkeypatch.setattr(PL, "STAGE", tmp_path / "stage")
+        PL.STAGE.mkdir()
+        return PL.classify_path(receiver, path, template, template)
+    return classify
+
+
+@pytest.fixture
+def classify_merge_pins(classify_merge, monkeypatch):
+    """classify_merge with only the action-pin rule (superseded_occurrences). FWK-R031 (I114, F-G22-15): classify_path
+    also adds release_superseded_occurrences' line pairs against the staged base; the tables below stay the pin rule's
+    own tests, and test_migration_kit_i114_supersession.py asserts the combined outcome for the same cases."""
+    monkeypatch.setattr(PL, "release_superseded_occurrences", lambda *a, **k: [])
+    return classify_merge
+
+
+# FWK-R031: named so test_migration_kit_i114_supersession.py can run every row through the combined classifier
+THREE_WAY_CASES = [
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [0], id="3077-workflow-pin"),
+    pytest.param("timeout = 30\n", "timeout = 60\n", "timeout = config.timeout\n", [],
+                 id="3077-configurable-timeout"),
+    pytest.param("uses: actions/checkout@v4\n", "receiver-only note\nuses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], id="adjacent-insertion-before"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v5\nreceiver-only note\n",
+                 "uses: actions/checkout@v7\n", [], id="adjacent-insertion-after"),
+    pytest.param("uses: actions/checkout@v4\ntimeout = 30\n",
+                 "uses: actions/checkout@v5\ntimeout = 60\n",
+                 "uses: actions/checkout@v7\ntimeout = 30\n", [0], id="mixed-replace-block"),
+    pytest.param("uses: actions/checkout@v4\nanchor\n",
+                 "uses: actions/checkout@v5\nanchor\nuses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\nanchor\n", [0], id="repeated-identity"),
+    pytest.param("uses: actions/checkout@v4\n",
+                 "uses: actions/checkout@v5\nuses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], id="repeated-identity-in-one-block"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v4\n", [], id="release-kept-upstream-pin"),
+    pytest.param("timeout = 30\n", "timeout = 60\n", "timeout = 30\n", [],
+                 id="release-kept-upstream-timeout"),
+    pytest.param("anchor\n", "anchor\nreceiver-only note\n", "release anchor\n", [],
+                 id="pure-insertion"),
+    pytest.param("abc\n", "XYZ\n", "def\n", [], id="whole-line-replacement"),
+    pytest.param("abcd\n", "abXY\n", "zzzz\n", [], id="partial-edit-within-whole-line-change"),
+    pytest.param("abcde\n", "abXYZ\n", "zzzzz\n", [], id="low-similarity-positional-replacement"),
+    pytest.param(None, "uses: actions/checkout@v5\n", "uses: actions/checkout@v7\n", [],
+                 id="no-from-version"),
+    pytest.param("context\nuses: actions/checkout@v4\nend\n",
+                 "context\n\n historical upstream line\n  uses: actions/checkout@v5\n\nreceiver-only note\nend\n",
+                 "context\nuses: actions/checkout@v7\nend\n", [], id="authored-index-not-file-position"),
+    pytest.param("deleted\nanchor\n", "anchor\nreceiver-only note\n", "release anchor\n", [],
+                 id="delete-and-equal-are-not-authored"),
+    pytest.param("uses: actions/checkout@v4\n\ntimeout = 30\n",
+                 "uses: actions/checkout@v5\ntimeout = 60\n\n",
+                 "\nuses: actions/checkout@v7\ntimeout = config.timeout\n", [0],
+                 id="blank-lines-never-anchor-or-split"),
+    pytest.param("context\nlegacy upstream line\nuses: actions/checkout@v4\ntimeout = 30\nend\n",
+                 "context\n\n historical upstream line\n  uses: actions/checkout@v5\ntimeout = 60\n\nend\n",
+                 "context\nrelease upstream line\nuses: actions/checkout@v7\ntimeout = config.timeout\nend\n",
+                 [0], id="equal-block-maps-only-authored-nonblank-positions"),
+    pytest.param("job1:\nuses: actions/checkout@v4\njob2:\nuses: actions/checkout@v4\n",
+                 "job1:\nuses: actions/checkout@v5\njob2:\nuses: actions/checkout@v4\n",
+                 "job1:\nuses: actions/checkout@v7\njob2:\nuses: actions/checkout@v4\n", [0],
+                 id="review-5-changed-position-despite-duplicate-upstream-text"),
+    pytest.param("abCDef\n", "abXYef\n", "abZZef\n", [], id="same-token-substitution"),
+    pytest.param("abcdef\n", "aBcdef\n", "abcdeF\n", [], id="disjoint-character-edits-share-one-token"),
+    pytest.param("ab12cd34ef\n", "abXYcZ34ef\n", "ab56cd78ef\n", [],
+                 id="embedded-character-edits-share-one-token"),
+    pytest.param("ab12cd34ef\n", "abWXYZef\n", "ab56cd78ef\n", [],
+                 id="removed-characters-within-one-token"),
+    pytest.param("abCDxy\n", "ab!CDxy\n", "abZZxy\n", [], id="punctuation-insertion-before-fragment"),
+    pytest.param("abCDxy\n", "abCD!xy\n", "abZZxy\n", [], id="punctuation-insertion-after-fragment"),
+    pytest.param("a=1\n", "a=1 b=5\n", "a=2\n", [], id="end-append"),
+    pytest.param("x=1\n", "y x=1\n", "z=1\n", [], id="front-insert"),
+    pytest.param("v=abc\n", "v=aXbc\n", "v=zzz\n", [], id="inserted-characters-within-token"),
+    pytest.param("ab\n", "abX\n", "abY\n", [], id="both-append-to-one-token"),
+    pytest.param("abCDxy\n", "a!bCDxy\n", "abZZxy\n", [], id="punctuation-insertion-splits-token"),
+    pytest.param("abCD\n", "ab?CD\n", "ab!CD\n", [], id="both-insert-punctuation-tokens"),
+    pytest.param("abCD\n", "abXY\n", "ab!CD\n", [], id="release-inserts-tokens"),
+    pytest.param("abCDxy\n", "abCxy\n", "abZZxy\n", [], id="character-deletion-within-token"),
+    pytest.param("abCDxy\n", "bCDxy\n", "abZZxy\n", [], id="leading-character-deletion-within-token"),
+    pytest.param("old line\nanchor\n", "receiver own\nanchor\n", "anchor\n", [],
+                 id="release-deletion-excludes-boundary-insertion"),
+    pytest.param("old line\nanchor\n", "own line\nanchor\n", "anchor\n", [],
+                 id="release-deletion-has-no-counterpart"),
+    pytest.param("abCD\nanchor\n", "abXY\nanchor\n", "X\nY\nanchor\n", [],
+                 id="unequal-release-replace-has-no-counterpart"),
+    pytest.param("anchor\n", "receiver anchor\n", "release insertion\nanchor\n", [],
+                 id="release-insertion-does-not-change-old-position"),
+    pytest.param("a\nb\nanchor\n", "x6\ny6\nz6\nb\nanchor\n", "x7\ny7\nz7\nanchor\n", [],
+                 id="co-rewritten-block-must-cover-exact-old-range"),
+    pytest.param("timeout = 30\n", "timeout = 60\n", "timeout = 120\n", [],
+                 id="integer-version-increase"),
+    pytest.param("python-version: '3.9'\n", "python-version: '3.10'\n", "python-version: '3.12'\n", [],
+                 id="dotted-version-integer-comparison"),
+    pytest.param("runs-on: ubuntu-20.04\n", "runs-on: ubuntu-22.04\n", "runs-on: ubuntu-24.04\n", [],
+                 id="dotted-version-after-hyphen"),
+    pytest.param("timeout = 30\n", "limit = 60\n", "timeout = 120\n", [],
+                 id="every-receiver-token-change-must-be-replaced"),
+    pytest.param("python = 3.12 timeout = 30\n", "python = 3.12 timeout = 60\n",
+                 "python = 3.11 timeout = 120\n", [], id="unchanged-receiver-version-cannot-be-downgraded"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v9\n",
+                 "uses: actions/checkout@v10\n", [0], id="pin-version-integer-comparison"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v6\n",
+                 "uses: actions/checkout@6\n", [0], id="version-prefix-ignored"),
+    pytest.param("- uses: actions/checkout@v3\n", "- uses: actions/checkout@v6\n",
+                 "- uses: actions/checkout@v7\n", [0], id="list-action-pin"),
+    pytest.param("uses: org-name/action_name/sub.path@v1.9\n", "uses: org-name/action_name/sub.path@v1.10\n",
+                 "uses: org-name/action_name/sub.path@1.11\n", [0], id="subpath-pin-version-order"),
+    pytest.param("legacy\n", "uses: actions/checkout@v5\n", "uses: actions/checkout@v7\n", [],
+                 id="one-to-one-old-must-be-a-pin"),
+    pytest.param("uses: other/checkout@v4\n", "uses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], id="one-to-one-old-prefix-must-match"),
+    pytest.param("uses:  actions/checkout@v4\n", "uses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], id="one-to-one-old-spacing-must-match"),
+    pytest.param("uses: actions/checkout@main\n", "uses: actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], id="one-to-one-old-version-required"),
+]
+
+
+@pytest.mark.parametrize("old,current,new,expected", THREE_WAY_CASES)
+def test_superseded_occurrences_follow_three_way_line_pairs(classify_merge_pins, old, current, new, expected):
+    item = classify_merge_pins(old, current, new)
+    assert (item["op"], item["kind"]) == ("hold", "authored")
+    assert item["superseded_occurrences"] == expected
+    if current.count("uses: actions/checkout@v5") == 2:
+        assert len(item["authored_ids"]) == 2 and len(set(item["authored_ids"])) == 1
+
+
+@pytest.mark.parametrize("setup_action,expected", [("actions", [0, 1]), ("my-org", [0])])
+def test_co_rewritten_3077_block_supersedes_only_pinned_version_increases(classify_merge_pins, setup_action, expected):
+    old = "- uses: actions/checkout@v3\n"
+    current = ("- uses: actions/checkout@v6\n"
+               "- name: Set up Python\n"
+               f"  uses: {setup_action}/setup-python@v6\n"
+               "  with:\n"
+               "    python-version: '3.12'\n")
+    new = ("- uses: actions/checkout@v7\n"
+           "- name: Set up Python\n"
+           "  uses: actions/setup-python@v7\n"
+           "  with:\n"
+           "    python-version: '3.11'\n")
+    item = classify_merge_pins(old, current, new)
+    assert item["superseded_occurrences"] == expected
+    assert item["authored_ids"] == [hashlib.sha256(line.encode()).hexdigest() for line in (
+        "- uses: actions/checkout@v6", f"uses: {setup_action}/setup-python@v6", "python-version: '3.12'")]
+
+
+@pytest.mark.parametrize("own,released,expected", [
+    pytest.param("uses: actions/checkout@v9", "uses: actions/checkout@v10", [0], id="integer-version-order"),
+    pytest.param("uses: actions/checkout@v8", "uses: actions/checkout@v7", [], id="pin-downgrade"),
+    pytest.param("uses: actions/checkout@3.9", "uses: actions/checkout@3.10", [0], id="dotted-version-order"),
+    pytest.param("uses: actions/checkout@v6", "uses: actions/checkout@6", [0], id="equal-version-tuples"),
+    pytest.param("timeout-minutes: 60", "timeout-minutes: 120", [], id="non-pin-integer-increase"),
+    pytest.param("python-version: '3.10'", "python-version: '3.12'", [], id="non-pin-dotted-increase"),
+    pytest.param("uses: actions/checkout@v6", "uses: changed/checkout@v7", [], id="non-version-token-change"),
+    pytest.param("uses:  actions/checkout@v6", "uses: actions/checkout@v7", [], id="prefix-spacing-must-match"),
+    pytest.param("uses:\tactions/checkout@v6", "uses: actions/checkout@v7", [], id="prefix-tab-must-match"),
+    pytest.param("uses: actions/checkout@main", "uses: actions/checkout@next", [], id="non-version-pin"),
+    pytest.param("uses: actions/checkout@v6", "uses: actions/checkout@v7 # note", [], id="inserted-tokens"),
+    pytest.param("uses: actions/checkout @v6", "uses: actions/checkout@v6", [], id="identical-token-lists"),
+    pytest.param("uses: actions/checkout#v6", "uses: actions/checkout@v7", [], id="pin-marker-required-on-both"),
+    pytest.param("pins: checkout@v6 setup@v8", "pins: checkout@v7 setup@v9", [], id="multiple-version-pins"),
+])
+def test_co_rewritten_pairs_require_only_non_decreasing_pinned_versions(classify_merge_pins, own, released, expected):
+    item = classify_merge_pins("legacy\n", own + "\nshared step\n", released + "\nshared step\n")
+    assert item["superseded_occurrences"] == expected
+
+
+# Shared with the after-run tests so both preparation and preservation use these exact review inputs.
+POSITIONAL_SUPERSESSION_CASES = [
+    pytest.param("timeout = 30\n", "default_timeout = 30\ntimeout = config.timeout\n",
+                 "timeout = config.timeout\n", [], "default_timeout = 30", id="review-1a"),
+    pytest.param("uses: actions/checkout@v4\nuses: actions/checkout@v3\n",
+                 "uses: actions/checkout@v5\nuses: actions/checkout@v4-submodules\nreceiver-only note\n",
+                 "uses: actions/checkout@v7\nuses: actions/checkout@v8\n", [],
+                 "uses: actions/checkout@v4-submodules", id="review-1b"),
+    pytest.param("uses: actions/checkout@v4\n\nuses: actions/setup-python@v4\n",
+                 "uses: my-org/checkout@v4\n\nuses: actions/checkout@v5\nuses: actions/setup-python@v5\n",
+                 "uses: actions/checkout@v7\n\nuses: actions/setup-python@v7\n", [],
+                 "uses: my-org/checkout@v4", id="review-2"),
+    pytest.param("pytest --timeout=30\n", "pytest --timeout=30 --maxfail=1\n",
+                 "pytest --timeout=60\n", [], "pytest --timeout=30 --maxfail=1", id="review-4"),
+    pytest.param("job1:\nuses: actions/checkout@v4\njob2:\nuses: actions/checkout@v4\n",
+                 "job1:\nuses: actions/checkout@v5\njob2:\nuses: actions/checkout@v5\n",
+                 "job1:\nuses: actions/checkout@v7\njob2:\nuses: actions/checkout@v4\n", [0],
+                 "uses: actions/checkout@v5", id="review-5-repeated-authored-identity"),
+    pytest.param("pytest --timeout=25\n", "pytest --timeout=30 --maxfail=1\n", "pytest --timeout=60\n", [],
+                 "pytest --timeout=30 --maxfail=1", id="review-2-1a-value-edit-and-appended-flag"),
+    pytest.param("pytest --timeout=30\n", "pytest --timeout=5 --maxfail=10\n", "pytest --timeout=90\n", [],
+                 "pytest --timeout=5 --maxfail=10", id="review-2-1b-flag-cannot-steal-trailing-characters"),
+    pytest.param("pytest -q\n", "pytest -q --maxfail=1\n", "pytest -q --tb=short\n", [],
+                 "pytest -q --maxfail=1", id="review-2-1c-independent-token-insertions"),
+    pytest.param("pytest --timeout=30 -q\n", "pytest --timeout=30 --maxfail=1 -q\n",
+                 "pytest --timeout=60 -q\npytest --maxfail=2 -q\n", [],
+                 "pytest --timeout=30 --maxfail=1 -q", id="review-2-1d-unequal-release-block"),
+    pytest.param("- uses: actions/checkout@v3\n",
+                 "- uses: actions/checkout@v6\ntimeout-minutes: 60\n",
+                 "- uses: actions/checkout@v7\ntimeout-minutes: 10\n", [0], "timeout-minutes: 60",
+                 id="review-2-2a-co-rewritten-timeout-is-not-a-pin"),
+    pytest.param("python-version: '3.10'\n", "python-version: '3.12'\n", "python-version: '3.11'\n", [],
+                 "python-version: '3.12'", id="review-2-2b-python-version-downgrade"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@v8\n",
+                 "uses: actions/checkout@v7\n", [], "uses: actions/checkout@v8", id="pin-version-downgrade"),
+    pytest.param("timeout = 30\n", "timeout = 120\n", "timeout = 60\n", [], "timeout = 120",
+                 id="integer-value-downgrade"),
+    pytest.param("pytest -q\n", "pytest -x\n", "pytest -s\n", [], "pytest -x",
+                 id="review-3-1-shell-flag-substitution"),
+    pytest.param("mode = fast\n", "mode = strict\n", "mode = safe\n", [], "mode = strict",
+                 id="review-3-1-identifier-substitution"),
+    pytest.param("value = 1\n", "value = 2\n", "value = enabled\n", [], "value = 2",
+                 id="review-3-1-literal-to-expression"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: actions/checkout@main\n",
+                 "uses: actions/checkout@v7\n", [], "uses: actions/checkout@main", id="review-3-1-main-ref"),
+    pytest.param("url = https://api.example.com/v1\n", "url = https://custom.example.com/v1\n",
+                 "url = https://api.new.com/v1\n", [], "url = https://custom.example.com/v1",
+                 id="review-3-2-url"),
+    pytest.param("value = config.timeout\n", "value = config.receiver\n", "value = defaults.timeout\n", [],
+                 "value = config.receiver", id="review-3-2-dotted-name"),
+    pytest.param("image: python3.10\n", "image: python3.12\n", "image: python3.11\n", [],
+                 "image: python3.12", id="review-3-2-prefixed-image-version"),
+    pytest.param("echo 'hello world'\n", "echo 'hello  world'\n", "echo 'goodbye world'\n", [],
+                 "echo 'hello  world'", id="review-3-3-string-whitespace"),
+    pytest.param("path = '/srv/a b'\n", "path = '/srv/a  b'\n", "path = '/opt/a b'\n", [],
+                 "path = '/srv/a  b'", id="review-3-3-path-whitespace"),
+    pytest.param("uses: actions/checkout@v4\n", "uses:  actions/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], "uses:  actions/checkout@v5",
+                 id="review-3-3-pin-prefix-whitespace"),
+    pytest.param("uses: actions/checkout@v4\n", "uses: my-org/checkout@v5\n",
+                 "uses: actions/checkout@v7\n", [], "uses: my-org/checkout@v5", id="review-3-owner-change"),
+    pytest.param("legacy\n", "ssh deploy@10.0.1.50\nshared step\n", "ssh deploy@10.0.2.50\nshared step\n", [],
+                 "ssh deploy@10.0.1.50", id="review-3-4-ssh-address"),
+    pytest.param("legacy\n", "mat @ v1\nshared step\n", "mat @ v2\nshared step\n", [],
+                 "mat @ v1", id="review-3-4-matrix-operator"),
+]
+
+
+@pytest.mark.parametrize("old,current,new,expected,required", POSITIONAL_SUPERSESSION_CASES)
+def test_review_cases_supersede_only_action_pins(classify_merge_pins, old, current, new, expected, required):
+    item = classify_merge_pins(old, current, new)
+    assert item["superseded_occurrences"] == expected
+    identity = hashlib.sha256(required.encode()).hexdigest()
+    assert any(value == identity and idx not in expected for idx, value in enumerate(item["authored_ids"]))
+
+
 @requires_monitoring
 def test_v36_blind_spots_are_copy_only_failures_against_a_clean_clone_reference(tmp_path):
     """Plan G3.6 row 13 (b), supervisor:L816: batch 8's copy had 153 failures where the real Aget had 0, and nothing
@@ -1085,6 +1348,40 @@ def _marked_copy(tmp_path, monkeypatch):
     assert LB.CI.isolate(other, "remove", member=True) is None   # as rehearse_v37 does (E2g: the session ENV is checked)
     _write_marker(other, pk.read_bytes(), "m-aget")
     return member, pk, other
+
+
+@pytest.mark.parametrize("credential_state", ["absent", "occupied", "linked"])
+def test_git_identity_refusal_without_run_never_prepares_files(tmp_path, monkeypatch, credential_state):
+    """A folder-only identity query on ~/github/member-aget must leave the member, its parent and HOME untouched."""
+    home = tmp_path / "home"
+    member = home / "github" / "member-aget"
+    g = _git_repo(member, {"a.txt": "member\n", ".gitignore": ".kit-env/\n"})
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    if credential_state != "absent":
+        operator = home / "operator-login"
+        operator.mkdir()
+        (operator / "hosts.yml").write_text("operator login sentinel\n")
+        for root in (member.parent, member):
+            kit_env = root / ".kit-env"
+            kit_env.mkdir()
+            if credential_state == "linked":
+                (kit_env / "gh").symlink_to(operator, target_is_directory=True)
+            else:
+                (kit_env / "gh").mkdir()
+                (kit_env / "gh" / "hosts.yml").write_text("existing login sentinel\n")
+            (kit_env / "netrc").write_text("existing netrc sentinel\n")
+    assert g("status", "--porcelain") == ""
+
+    def snapshot():
+        # Include the entire temporary HOME and parent tree, not just the repository; do not follow links.
+        return {p.relative_to(tmp_path): (p.lstat().st_mode,
+                                         p.readlink() if p.is_symlink() else p.read_bytes() if p.is_file() else None)
+                for p in (tmp_path, *tmp_path.rglob("*"))}
+
+    before = snapshot()
+    assert LB.git_identity_refusal(member) is None
+    assert snapshot() == before
 
 
 def test_copy_root_refuses_a_copy_whose_git_working_tree_is_the_member(tmp_path, monkeypatch, capsys):

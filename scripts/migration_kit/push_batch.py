@@ -28,6 +28,7 @@ Usage: python3 scripts/migration_kit/push_batch.py --packet <packet.json> [--onl
 """
 import argparse
 import hashlib
+import inspect
 import json
 import os
 import subprocess
@@ -109,7 +110,36 @@ def extra_commit_ok(r, head, checked, extra):
     return None
 
 
-def gate(r, evidence_root=None, receipt_files=None, extra=None, allow_dirty=None):
+ACCEPTED_LOSS_LEDGER = "accepted_loss_receipts.jsonl"
+
+
+def accepted_losses_ruled(ev, doc, aget, head, *, attempt=None, packet_sha256=None, projects_dir=None):
+    """Verify the separate accepted-loss pass-to-proceed route (REQ-V338-003, REQ-V338-035). Raw `after_run_check.json`
+    keeps `verdict == 'FAIL'`; `accepted_loss_receipts.jsonl` must parse cleanly, every row's `G2.2 ACCEPT-LOSS` line
+    must re-verify as a strictly `typed` standalone prompt in its session transcript (K1), and `RBND.proceed_pass` must
+    confirm 100% coverage of this run's bound loss-only report with zero non-loss or inconclusive findings."""
+    try:
+        raw = (ev / ACCEPTED_LOSS_LEDGER).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        return False, f"accepted-loss ledger unreadable ({type(err).__name__})", 0
+    import batch_authority
+    rows, bad = batch_authority.read_accept_loss_ledger(raw, aget=aget)
+    if bad:
+        return False, bad, 0
+    if not rows:
+        return False, "accepted-loss ledger is empty", 0
+    for row in rows:
+        ok, how = batch_authority.verify_accept_loss(row, row["report_sha256"], row["line_id"], projects_dir)
+        if not ok:
+            return False, f"accepted-loss receipt {row['line_id'][:12]} is not bound to a typed line: {how}", 0
+    mode, why = RBND.proceed_pass(doc, rows, aget=aget, head=head, attempt=attempt, packet_sha256=packet_sha256)
+    if not mode:
+        return False, why, 0
+    return True, mode, len(rows)
+
+
+def gate(r, evidence_root=None, receipt_files=None, extra=None, allow_dirty=None, *,
+         projects_dir=None, packet_sha256=None):
     """Return (push facts, '') when the receiver may push its commit, or (None, reason) when it may not."""
     ev = (evidence_root or HERE / "evidence") / r["aget"]
     try:
@@ -118,7 +148,8 @@ def gate(r, evidence_root=None, receipt_files=None, extra=None, allow_dirty=None
     except (OSError, ValueError, KeyError, TypeError):
         return None, "no phase-1 evidence"
     # R2: the verdict counts only when it is the current run of the after-run check for this verdict file, names this
-    # member and the session the launch record names (one identity contract, D-5), and reads PASS.
+    # member and the session the launch record names (one identity contract, D-5), and reads PASS — or passes the
+    # separate accepted-loss pass-to-proceed check (REQ-V338-003, REQ-V338-035) while raw `verdict` remains FAIL.
     doc, why = RBND.read_current("after_run_check", ev / "after_run_check.json")
     if why:
         return None, f"after-run verdict: {why}"
@@ -126,12 +157,22 @@ def gate(r, evidence_root=None, receipt_files=None, extra=None, allow_dirty=None
     if why:
         return None, f"after-run verdict: {why}"
     verdict = doc.get("verdict")
-    if verdict not in RBND.SUCCESS["after_run_verdict"]:
+    has_accepted_losses = verdict == "FAIL" and (ev / ACCEPTED_LOSS_LEDGER).exists()
+    if verdict not in RBND.SUCCESS["after_run_verdict"] and not has_accepted_losses:
         return None, f"after-run check {verdict}"
     head = git(r["location"], "rev-parse", "HEAD").stdout.strip()
     subject = (doc.get("binding") or {}).get("subject")
     if subject not in (launch["head_after"], head):
         return None, f"the verdict judged {str(subject)[:8]}, not the launch's commit {launch['head_after'][:8]}"
+    if verdict in RBND.SUCCESS["after_run_verdict"]:
+        proceed_mode, accepted_count = "PASS", 0
+    else:
+        ok, mode_or_why, accepted_count = accepted_losses_ruled(
+            ev, doc, r["aget"], subject, attempt=r.get("attempt"),
+            packet_sha256=packet_sha256, projects_dir=projects_dir)
+        if not ok:
+            return None, f"after-run check FAIL ({mode_or_why})"
+        proceed_mode = mode_or_why
     if head != launch["head_after"]:
         why = extra_commit_ok(r, head, launch["head_after"], extra) if extra else None
         if not extra or why:
@@ -218,7 +259,9 @@ def gate(r, evidence_root=None, receipt_files=None, extra=None, allow_dirty=None
         ok, why = baseline_equal_ruled(ev, sac, head, base=base)   # the ruling's line is checked as typed (K1)
         if not ok:
             return None, f"B8a {sac.get('verdict')} on {head[:8]}: {sac.get('failures') or sac.get('why')}{why}"
-    return {"head": head, "branch": branch, "remote_before": remote[0]}, ""
+    return {"head": head, "branch": branch, "remote_before": remote[0],
+            "after_run_verdict": verdict, "proceed_pass": proceed_mode,
+            "accepted_loss_count": accepted_count}, ""
 
 
 def launch_snapshot_dirty(ev, launch):
@@ -435,7 +478,9 @@ def main(argv=None):
                 print(f"{r['aget']:34s} NOT PUSHED: {why}")
                 continue
             files = [f["path"] for f in entry.get("files", [])]
-        g, why = gate(r, evidence_root, files, extra, allow_dirty)
+        gate_kw = ({"packet_sha256": hashlib.sha256(packet_bytes).hexdigest()}
+                   if "packet_sha256" in inspect.signature(gate).parameters else {})
+        g, why = gate(r, evidence_root, files, extra, allow_dirty, **gate_kw)
         if not g:
             print(f"{r['aget']:34s} NOT PUSHED: {why}")
             continue
@@ -457,7 +502,8 @@ def main(argv=None):
         ok = bool(after) and after[0] == g["head"]
         rec = {"aget": r["aget"], "refspec": refspec, "remote_before": g["remote_before"],
                "remote_after": after[0] if after else None, "pushed": ok, "session_exit": p.returncode,
-               "allowed_dirty": allow_dirty}
+               "allowed_dirty": allow_dirty, "after_run_verdict": g["after_run_verdict"],
+               "proceed_pass": g["proceed_pass"], "accepted_loss_count": g["accepted_loss_count"]}
         (ev / "push_record.json").write_text(json.dumps(rec, indent=2) + "\n")
         print(f"{r['aget']:34s} {'PUSHED' if ok else 'PUSH NOT CONFIRMED'} remote {(after[0] if after else '-')[:8]}")
         code = code or (0 if ok else 1)

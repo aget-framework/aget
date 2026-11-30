@@ -53,14 +53,14 @@ def load(name):
 
 
 def test_the_tools_drop_api_keys_but_keep_login(monkeypatch, tmp_path):
-    """Covers variables whose names end in API_KEY only (push_batch.py by its source text); other tokens are kept."""
+    """Sessions retain their declared Claude login exception; standalone suites strip it with other credentials."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     monkeypatch.setenv("OPENAI_API_KEY", "y")
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "z")
-    env = load("launch_batch").session_env()
+    env = load("launch_batch").session_env(tmp_path)
     assert "ANTHROPIC_API_KEY" not in env and "OPENAI_API_KEY" not in env and env["CLAUDE_CODE_OAUTH_TOKEN"] == "z"
     env = load("suite_at_commit").suite_env(tmp_path)
-    assert "OPENAI_API_KEY" not in env and env["CLAUDE_CODE_OAUTH_TOKEN"] == "z"
+    assert "OPENAI_API_KEY" not in env and "CLAUDE_CODE_OAUTH_TOKEN" not in env
     assert 'not k.endswith("API_KEY")' in (KIT / "push_batch.py").read_text()
 
 
