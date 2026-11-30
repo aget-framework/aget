@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.38.0** (2026-11-30) — Release record; verify publication via the annotated tag and GitHub Release object
+
+Wind-down adoption and migration checks: canonical wind-down absorbs the delivered verified denominator, skipped-check count and pending-work Markdown; the migration kit recognizes an exact delivered version of a file before it classifies a member's lines; the tag was cut only after a producer copy proof on real copies of the starting states. See `release-notes/v3.38.0.md`. This entry was added on main after the tag (the tagged tree lacks it; see `handoffs/CORRECTIONS_v3.38.0.md` row 1). This entry does not establish publication or receiver acceptance.
+
 **v3.37.1** (2026-11-04) — Release record; verify publication via the annotated tag and GitHub Release object
 
 Patch on v3.37.0: the migration kit's release-age default is 0, the ruled value, so a supervisor with no policy file can adopt a release on the day it is published. See `release-notes/v3.37.1.md`. This entry does not establish publication or receiver acceptance.
@@ -666,5 +670,5 @@ We acknowledge historical gaps transparently and focus on complete releases goin
 ---
 
 *VERSION_HISTORY.md - Selected release history for AGET Framework*
-*Last Updated: 2026-11-04 (v3.37.1 release record)*
+*Last Updated: 2026-11-30 (v3.38.0 release record, post-tag correction)*
 *Maintained by: aget-framework*
