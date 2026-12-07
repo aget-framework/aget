@@ -11,11 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.37.1**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.39.0**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.39.0] - 2026-12-07
+
+Previous release: v3.38.0. Supported upgrade route: v3.38.0 to v3.39.0 in one hop. The migration kit is unchanged.
+
+### Added
+
+- **Local friction capture** (`scripts/capture_friction.py`, sha256 `a2449eb77c68d6d3b9458ab75153ca6a896dfda3dbc9adbe8304ca27ece0e6ab`): a marked friction report is recorded verbatim in `sessions/friction_captures.md` under a durable capture ID; a repeated delivery of one event whose payload carries an event or message ID recovers the first ID, and an ID reused with a different body is refused as UNAVAILABLE.
+- **Sorting and ranked review** (`scripts/friction_review_ext.py`, sha256 `cfb007060596ce42934b5e3ab1662126063b0f7321b6dc0dda73754691629aa2`): `triage` records the owner's decision in `.aget/logs/friction_ledger.jsonl` (the same decision counts once; a correction names the revision it replaces); `review` ranks a supervisor's members, lists pending capture IDs, and marks an unreadable member UNAVAILABLE and the whole review INCOMPLETE. The first review of a fleet is an owner act (`--baseline`).
+- **Every template** ships the capture hook wired in `.claude/settings.json`; the core and every template ship the sorting skill `.claude/skills/aget-record-friction/SKILL.md`; the supervisor template adds the weekly friction review to `sops/SOP_fleet_coordination.md`.
+- `specs/AGET_FRICTION_SPEC.md` v1.1.0: CAP-FRIC-005-04 and -05, V-FRIC-005 per template, CAP-FRIC-007-01 to -08 (local-first fleet harvest), V-FRIC-007.
+
+### Behaviour changes
+
+A member that adopts the settings records captures in `sessions/friction_captures.md` and decisions in `.aget/logs/friction_ledger.jsonl`; `sessions/FRICTION_LEDGER.md` is read as legacy history and never edited. In a member that tracks `sessions/`, the first capture and first triage make a clean-tree check read the member as dirty until both paths are ignored, or committed only to a repository whose remote stays private to the principal (the capture file holds verbatim notes: never push it to a public remote). A member whose `scripts/capture_friction.py` is not the S1 script (the published v3.38 hook, a customized hook, or none) stays INCOMPLETE in the review until the S1 script replaces it; the review reads the hook file, and checks the harness configuration only with `hook_receipts: true`, and then under any event, so moving the command to another event later goes unnoticed.
+
+### Not changed by this release
+
+- `scripts/health_check.py` skipped-check absorption and the 27 non-wind-down checks in a receiver's `tests/test_wave_repairs.py` (a receiver file, not part of this release), deferred to v3.39.0 by `CAP-REL-038-03`, are not delivered here and carry to the next release.
+- The migration kit, `scripts/wind_down.py` and the kit defects in `handoffs/CORRECTIONS_v3.37.0.md` section 2 are unchanged.
+
+See `release-notes/v3.39.0.md`, `handoffs/RELEASE_HANDOFF_v3.39.0.md` and `handoffs/REMOTE_MIGRATION_MESSAGE_v3.39.0.md`.
 
 ## [3.38.0] - 2026-11-30
 
