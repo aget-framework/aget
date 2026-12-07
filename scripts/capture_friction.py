@@ -1,35 +1,24 @@
 #!/usr/bin/env python3
-r"""capture_friction.py — template-shippable friction-capture hook (UserPromptSubmit).
+"""Record marked friction locally and print its durable ID for triage.
 
-Implements AGET_FRICTION_SPEC v0.1.0 CAP-FRIC-001 (capture) + CAP-FRIC-002 (persist).
-
-Guarantees that any user message containing a friction marker (note|record|capture|log
-+ a typo-tolerant "friction:") is recorded verbatim to a durable, harvestable ledger the
-instant it is submitted — independent of whether the assistant remembers to transcribe it
-(the L656 structural fix; the L669 capture-choke-point made recall-biased).
-
-PROPAGATION (CAP-FRIC-005-01 — the L1111 root fix): this script lives in TRACKED `scripts/`,
-NOT gitignored `.claude/hooks/`. That is the whole point — a friction instrument in a
-non-propagating (gitignored) location is single-agent by construction. Shipped here, it
-propagates via template to every scaffolded agent. Wire it in `.claude/settings.json`:
-
-    {"hooks": {"UserPromptSubmit": [{"hooks": [
-        {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/capture_friction.py\" || true"}]}]}}
-
-Contract: never blocks the prompt. Exit 0 always. Silent unless a note was captured.
-Self-test (V-FRIC-001): `python3 scripts/capture_friction.py --self-test` (exit 0 = PASS).
-
-Generalized from the dogfooded supervisor instrument (aget-framework,
-.claude/hooks/capture_friction.py, L656/L669) per prior authoring project; lane: framework propagation surface.
+UserPromptSubmit hook. The prompt continues when capture is unavailable.
+Use --self-test to check the marker grammar.
 """
 import json
 import os
 import re
 import sys
 from datetime import datetime
+from pathlib import Path
+
+# The hook also runs under python -I in a newly materialized template.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from friction_review_ext import CAPTURE, write_capture
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEDGER = os.path.join(REPO, "sessions", "FRICTION_LEDGER.md")
+# S1 writes only its own capture file. The pre-S1 sessions/FRICTION_LEDGER.md is history,
+# read (never written) by friction_review_ext.py.
+LEDGER = os.path.join(REPO, *CAPTURE.parts)
 
 # CAP-FRIC-001-02/03: recall-biased marker. A dropped capture is invisible (worst failure);
 # an over-capture is cleaned cheaply at harvest. Verbs note/record/capture/log; noun is
@@ -38,16 +27,6 @@ LEDGER = os.path.join(REPO, "sessions", "FRICTION_LEDGER.md")
 MARKER = re.compile(r"(?:note|record|capture|log)\s+f\w*r\w*t\w*\s*:\s*(.*)",
                     re.IGNORECASE | re.DOTALL)
 
-LEDGER_HEADER = """# Friction Ledger
-
-Durable, append-only capture of principal-reported friction, auto-recorded by
-`scripts/capture_friction.py` (UserPromptSubmit hook). Enhancement-backlog substrate
-(AGET_FRICTION_SPEC CAP-FRIC-002 / L656 harvestable corpus).
-
-**Entry format**: `## FRICTION <iso-ts> | session <id> | status: <new|filed #N|wontfix|dedup #N>`
-followed by the verbatim note. **Harvest** (CAP-FRIC-003): grep `status: new`, cluster, dedup
-against open issues (non-optional, L669), file via `/aget-file-issue`, then update status.
-"""
 
 
 def extract(prompt):
@@ -62,19 +41,20 @@ def extract(prompt):
     return text or "(marker present but no text followed)"
 
 
-def append_entry(note, session, ts, ledger=LEDGER):
-    """CAP-FRIC-002: persist verbatim to the harvestable ledger with a status field."""
-    # CAP-FRIC-006-03/04 (v3.25): the capture surface carries the value-class
-    # forward; at capture time the class is by definition untriaged, so the
-    # ambiguity fail-safe applies — default `owed` (tracked, never auto-remediated),
-    # refined by /aget-record-friction triage at harvest. Never default `avoidable`.
-    entry = f"\n## FRICTION {ts} | session {session} | status: new | value-class: owed (pending-triage default, CAP-FRIC-006-04)\n{note}\n"
-    os.makedirs(os.path.dirname(ledger), exist_ok=True)
-    if not os.path.exists(ledger):
-        with open(ledger, "w") as f:
-            f.write(LEDGER_HEADER)
-    with open(ledger, "a") as f:
-        f.write(entry)
+def append_entry(note, session, ts, ledger=LEDGER, event_id=None):
+    """Keep the existing call signature and return the capture ID for local triage.
+
+    `ledger` names the member: its S1 capture file, or (older callers) its
+    sessions/FRICTION_LEDGER.md. Either way the capture goes to the S1 capture file.
+    """
+    path = Path(ledger).resolve()
+    if path.parent.name == "sessions":
+        root = path.parent.parent
+    elif path.parts[-len(CAPTURE.parts):] == CAPTURE.parts:
+        root = path.parents[len(CAPTURE.parts) - 1]
+    else:
+        raise ValueError(f"not a member capture path: {ledger}")
+    return write_capture(root, note, session, ts, event_id)
 
 
 def self_test():
@@ -106,15 +86,23 @@ def main():
         payload = json.load(sys.stdin)
     except Exception:
         return 0  # malformed input: never block (CAP-FRIC-001 contract)
-    note = extract(payload.get("prompt", "") or "")
+    if not isinstance(payload, dict) or not isinstance(payload.get("prompt"), str):
+        return 0
+    note = extract(payload["prompt"])
     if note is None:
         return 0  # no marker: silent pass
-    session = (payload.get("session_id") or "unknown")[:8]
+    session = str(payload.get("session_id") or "unknown")
     ts = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    append_entry(note, session, ts)
+    try:
+        key = append_entry(note, session, ts, event_id=payload.get("event_id") or payload.get("message_id"))
+    except (OSError, ValueError) as error:
+        # The prompt continues, but the refusal must be visible: stdout enters the session.
+        print(f"[friction-capture] UNAVAILABLE, NOT logged: {error}")
+        print(f"[friction-capture] UNAVAILABLE: {error}", file=sys.stderr)
+        return 0
     # UserPromptSubmit stdout enters the assistant's context — confirm capture so the
     # assistant knows it is logged (CAP-FRIC-001-04 backstop awareness).
-    print(f"[friction-capture] logged to sessions/FRICTION_LEDGER.md (status: new) @ {ts}")
+    print(f"[friction-capture] logged to {CAPTURE} (status: new, capture-id: {key}) @ {ts}")
     return 0
 
 

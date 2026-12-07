@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.39.0** (2026-12-07) — Release record; verify publication via the annotated tag and GitHub Release object
+
+Local friction capture and ranked review: a marked friction report is recorded in the member's own repository under a durable capture ID, sorted by its owner, and read by the fleet's supervisor as a ranked review that names every member it could not read; all 13 templates wire the capture hook, and the core and all 13 templates ship the sorting skill. See `release-notes/v3.39.0.md`.
+
 **v3.38.0** (2026-11-30) — Release record; verify publication via the annotated tag and GitHub Release object
 
 Wind-down adoption and migration checks: canonical wind-down absorbs the delivered verified denominator, skipped-check count and pending-work Markdown; the migration kit recognizes an exact delivered version of a file before it classifies a member's lines; the tag was cut only after a producer copy proof on real copies of the starting states. See `release-notes/v3.38.0.md`. This entry was added on main after the tag (the tagged tree lacks it; see `handoffs/CORRECTIONS_v3.38.0.md` row 1). This entry does not establish publication or receiver acceptance.
