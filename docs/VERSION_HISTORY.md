@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.39.1** (2026-12-18) — Patch; verify publication via the annotated tag and GitHub Release object
+
+Four bug fixes (a security-scan flag on the friction review, a retry that reported success without a recovery mark, a same-minute session-record overwrite, an MD5 fingerprint flag in `fleet_scope.py`). No new capability.
+
 **v3.39.0** (2026-12-07) — Release record; verify publication via the annotated tag and GitHub Release object
 
 Local friction capture and ranked review: a marked friction report is recorded in the member's own repository under a durable capture ID, sorted by its owner, and read by the fleet's supervisor as a ranked review that names every member it could not read; all 13 templates wire the capture hook, and the core and all 13 templates ship the sorting skill. See `release-notes/v3.39.0.md`.

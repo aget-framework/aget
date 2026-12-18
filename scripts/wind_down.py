@@ -59,6 +59,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -488,8 +489,7 @@ def create_session_file(agent_path: Path, data: Dict[str, Any],
     agent_name = version_data.get('agent_name', agent_path.name)
 
     now = datetime.now()
-    session_id = f"session_{now.strftime('%Y-%m-%d_%H%M')}"
-    session_file = sessions_dir / f"{session_id}.md"
+    base_id = f"session_{now.strftime('%Y-%m-%d_%H%M')}"
 
     trigger = "MANDATORY (pending work detected)" if mandatory else "voluntary"
     pending_items = data.get('pending_work') or []
@@ -498,10 +498,7 @@ def create_session_file(agent_path: Path, data: Dict[str, Any],
         if pending_items else "None."
     )
 
-    content = f"""---
-# Session Metadata Standard v1.0
-session_id: {session_id}
-date: {now.strftime('%Y-%m-%d')}
+    body = f"""date: {now.strftime('%Y-%m-%d')}
 aget_version: "{aget_version}"
 agent_name: "{agent_name}"
 session_type: operational
@@ -525,11 +522,28 @@ status: completed
 *Session ended: {now.strftime('%Y-%m-%d %H:%M')}*
 """
 
-    try:
-        session_file.write_text(content)
+    # Never overwrite an earlier record: a second close in the same minute takes the next free
+    # suffix (_2, _3, ...). Exclusive create ('x') makes the claim atomic, so concurrent closes
+    # cannot pick the same name (V340-09).
+    for number in count(1):
+        session_id = base_id if number == 1 else f"{base_id}_{number}"
+        session_file = sessions_dir / f"{session_id}.md"
+        try:
+            stream = session_file.open('x', encoding='utf-8')
+        except FileExistsError:
+            continue
+        except OSError:
+            return None
+        try:
+            with stream:
+                stream.write(f"---\n# Session Metadata Standard v1.0\nsession_id: {session_id}\n{body}")
+        except OSError:
+            try:  # a cleanup that fails must not turn a failed write into a crash
+                session_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
         return str(session_file.relative_to(agent_path))
-    except IOError:
-        return None
 
 
 def get_wind_down_data(agent_path: Path,

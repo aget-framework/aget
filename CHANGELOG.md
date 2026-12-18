@@ -11,11 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.39.0**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.39.1**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.39.1] - 2026-12-18
+
+### Fixed
+- `scripts/friction_review_ext.py` (sha256 `999e88af8313bc8b1c23dce3919a0e57679eb2d9f7806ddc2bbfdb1bd92a199b`): the git blob id is a SHA-1 identifier, not a security hash; that call is now marked `usedforsecurity=False`, so the B324 finding on it is gone from a member's security scan.
+- `scripts/capture_friction.py` (sha256 `3629cf550032dbd9413416385996ee3383c65827f50d33326c1b4a0f9f4a47a5`) and `scripts/friction_review_ext.py`: in a git repository, a retried capture whose first attempt left no recovery mark now repairs the missing mark, or is refused, instead of reporting success with the mark missing, and the hook reads one stable client event ID: an `event_id` that is non-blank text or an integer is used (an integer is read as its text; before, a non-zero integer ID such as 12345 made the hook report UNAVAILABLE and drop the capture); blank text and any other type are ignored, and then a valid `message_id` is used if present, else the report is captured with no usable ID.
+- `scripts/wind_down.py` (sha256 `27654d2df23faa216b76efddd58657558cd826187dc2310d442dea892da3c219`): a second wind-down in the same minute no longer overwrites the earlier session record; it creates the next free `_2`, `_3` file.
+- `scripts/fleet_scope.py` (sha256 `e3cc98abf9f9ff432c1e653065e2b8e2e9d9d7308eb8ec001eb4a12cc722064f`): the MD5 fingerprint is marked `usedforsecurity=False`; the fingerprint value is unchanged.
+
+No new capability and no breaking change. For details see [release-notes/v3.39.1.md](release-notes/v3.39.1.md).
 
 ## [3.39.0] - 2026-12-07
 

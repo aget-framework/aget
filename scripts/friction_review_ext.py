@@ -466,6 +466,15 @@ def write_capture(root, note, session, ts, event_id=None):
         if old:
             if old[1] != checksum:
                 raise ValueError(f"event ID reused with different content: {key}")
+            # The first attempt may have appended the frame but failed to
+            # replace the recovery mark. s1_state already checked rollback.
+            # Repair missing coverage under the same lock, without appending.
+            gdir = git_dir(root)
+            if gdir is not None:
+                mark = gdir / HWM
+                ids = {} if absent(mark) else json.loads(mark.read_text()).get("ids")
+                if not isinstance(ids, dict) or ids.get(key) != checksum:
+                    save_hwm(root, path)
             return key
         if (len(data) or len(HEADER)) + len(entry) > LIMIT:
             raise ValueError("ledger exceeds review size limit")
@@ -603,7 +612,7 @@ WIRING_FILES = (".claude/settings.json", ".claude/settings.local.json", ".codex/
 
 
 def git_blob_id(data):
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def hook_state(root):
