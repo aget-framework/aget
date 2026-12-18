@@ -143,7 +143,8 @@ def load_agents(registry: pathlib.Path):
 
 
 def md5(p: pathlib.Path):
-    return hashlib.md5(p.read_bytes()).hexdigest()
+    # Content fingerprint for grouping identical files, not a security control (bandit B324, V340-10).
+    return hashlib.md5(p.read_bytes(), usedforsecurity=False).hexdigest()
 
 
 def main():

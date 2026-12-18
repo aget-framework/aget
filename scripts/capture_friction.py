@@ -41,6 +41,29 @@ def extract(prompt):
     return text or "(marker present but no text followed)"
 
 
+# Client fields that name one delivered prompt, most specific first. Only these are read: a
+# content-derived ID would collapse two genuine identical prompts into one capture, and a
+# dropped capture is the worst failure (CAP-FRIC-001-02).
+EVENT_ID_FIELDS = ("event_id", "message_id")
+
+
+def event_id_of(payload):
+    """The stable ID the client supplied for this delivery, or None.
+
+    Text and integers are accepted (an integer message ID is common); empty text, booleans,
+    floats and containers are ignored so a marked prompt is still captured, without an ID.
+    """
+    for field in EVENT_ID_FIELDS:
+        value = payload.get(field)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            value = str(value)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
 def append_entry(note, session, ts, ledger=LEDGER, event_id=None):
     """Keep the existing call signature and return the capture ID for local triage.
 
@@ -94,7 +117,7 @@ def main():
     session = str(payload.get("session_id") or "unknown")
     ts = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     try:
-        key = append_entry(note, session, ts, event_id=payload.get("event_id") or payload.get("message_id"))
+        key = append_entry(note, session, ts, event_id=event_id_of(payload))
     except (OSError, ValueError) as error:
         # The prompt continues, but the refusal must be visible: stdout enters the session.
         print(f"[friction-capture] UNAVAILABLE, NOT logged: {error}")
