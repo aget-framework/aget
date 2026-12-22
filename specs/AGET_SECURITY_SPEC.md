@@ -1,11 +1,11 @@
 # AGET Security Specification
 
-**Version**: 1.1.0
+**Version**: 1.2.0
 **Status**: Active
 **Category**: Technical (Security)
 **Format Version**: 1.2
 **Created**: 2026-01-04
-**Updated**: 2026-05-02
+**Updated**: 2026-12-21
 **Author**: aget-framework
 **Location**: `aget/specs/AGET_SECURITY_SPEC.md`
 **Change Origin**: prior internal authoring plan Gate 2.6
@@ -235,6 +235,21 @@ text = text.replace("private-supervisor-AGET", "supervisor-agent")
 
 ---
 
+### CAP-SEC-009: Non-Security Digests Are Marked
+
+| ID | Pattern | Statement |
+|----|---------|-----------|
+| CAP-SEC-009-01 | prohibited | A framework script SHALL NOT call `hashlib.md5` or `hashlib.sha1` for a content fingerprint without `usedforsecurity=False`. |
+| CAP-SEC-009-02 | ubiquitous | The mark SHALL leave the digest value unchanged, so stored and compared fingerprints stay valid. |
+
+**Why**: a security scanner (Bandit rule B324) reports an unmarked weak digest as a high-severity finding, so a script that uses MD5 only to group identical files can fail an adopter's own security check. The mark states the intent to the reader and to the scanner. It does not make the digest fit for a security use: a security digest uses SHA-256 or stronger.
+
+**Assumption**: `usedforsecurity` needs Python 3.9 or later; the framework requires 3.10.
+
+CAP-SEC-008 is left unused here because the number already names a permission rule in an earlier lesson record.
+
+---
+
 ## Enforcement
 
 | Requirement | Validator | Status |
@@ -356,6 +371,7 @@ vocabulary:
 | V-SEC-006 | CAP-SEC-006 | automated | Verify system scans public-facing content for private agent names and internal paths before publication |
 | V-SEC-007 | CAP-SEC-002 | automated | Verify .env files are not committed to any repository |
 | V-SEC-008 | CAP-SEC-001 | automated | Verify L-docs in public repos are sanitized (no PII, no user-specific paths) |
+| V-SEC-009 | CAP-SEC-009 | automated | `tests/test_*_weak_hash_b324.py`: no unmarked weak digest call in the named scripts, and the fingerprint equals the known digest of the same bytes |
 
 ### Validation Commands
 
@@ -383,6 +399,10 @@ git ls-files | grep -E "\.env$|\.env\." && echo "FAIL: .env files committed" || 
 ---
 
 ## Changelog
+
+### v1.2.0 (2026-12-21)
+
+- Added CAP-SEC-009: Non-Security Digests Are Marked (2 requirements), with V-SEC-009
 
 ### v1.0.1 (2026-03-17)
 

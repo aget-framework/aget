@@ -58,8 +58,8 @@ git checkout -b fix/short-description     # or feature/short-description
 # 3. Make your changes, then test
 python -m pytest tests -q
 
-# 4. Commit and push
-git commit -m "fix: brief description"
+# 4. Commit with a sign-off (-s), then push -- see "Sign your work" below
+git commit -s -m "fix: brief description"
 git push origin fix/short-description
 
 # 5. Open a PR against aget-framework/aget
@@ -68,10 +68,87 @@ git push origin fix/short-description
 CI runs tests on Python 3.10–3.14, a blocking lint set (`ruff --select E9,F63,F7,F82`),
 and a check that no operator-identifying home paths appear in the repository.
 
+## Sign your work
+
+AGET uses the [Developer Certificate of Origin](https://developercertificate.org/)
+(DCO), version 1.1. **Every commit in a pull request must be signed off.** A
+sign-off is a `Signed-off-by` line at the end of the commit message, carrying the
+name and email address from your git configuration:
+
+```text
+Signed-off-by: Jane Developer <jane@example.com>
+```
+
+By adding that line you certify the statement below. A pull request cannot be
+merged while any of its commits lacks a sign-off.
+
+Signing off certifies you have the right to submit the contribution (DCO
+clause (a)). If your employer may hold rights in it, for example under an
+IP-assignment agreement or because you wrote it as part of your job, check that
+you have that right first; this may require your employer's permission.
+
+```text
+Developer Certificate of Origin
+Version 1.1
+
+Copyright (C) 2004, 2006 The Linux Foundation and its contributors.
+
+Everyone is permitted to copy and distribute verbatim copies of this
+license document, but changing it is not allowed.
+
+
+Developer's Certificate of Origin 1.1
+
+By making a contribution to this project, I certify that:
+
+(a) The contribution was created in whole or in part by me and I
+    have the right to submit it under the open source license
+    indicated in the file; or
+
+(b) The contribution is based upon previous work that, to the best
+    of my knowledge, is covered under an appropriate open source
+    license and I have the right under that license to submit that
+    work with modifications, whether created in whole or in part
+    by me, under the same open source license (unless I am
+    permitted to submit under a different license), as indicated
+    in the file; or
+
+(c) The contribution was provided directly to me by some other
+    person who certified (a), (b) or (c) and I have not modified
+    it.
+
+(d) I understand and agree that this project and the contribution
+    are public and that a record of the contribution (including all
+    personal information I submit with it, including my sign-off) is
+    maintained indefinitely and may be redistributed consistent with
+    this project or the open source license(s) involved.
+```
+
+### How to sign off
+
+Pass `-s` (`--signoff`) when you commit. Git writes the line from your `user.name`
+and `user.email`:
+
+```bash
+git commit -s -m "fix: brief description"
+```
+
+To add a sign-off to commits you have already made, before the pull request is merged:
+
+```bash
+git commit --amend -s --no-edit      # the latest commit only
+git rebase --signoff HEAD~3          # the last 3 commits; use your own count
+git push --force-with-lease origin fix/short-description
+```
+
+If you commit in a web editor, make sure the commit message ends with the
+`Signed-off-by` line.
+
 ## Pull request requirements
 
 - [ ] Clear description of what changes and why
 - [ ] Tests pass
+- [ ] Every commit is signed off (`git commit -s`) — see [Sign your work](#sign-your-work)
 - [ ] `CHANGELOG.md` updated under `## [Unreleased]`
 - [ ] Documentation updated where behaviour changed
 - [ ] No breaking changes, or a migration note is included

@@ -1,11 +1,11 @@
 # AGET Migration Specification
 
-**Version**: 1.7.0
+**Version**: 1.8.0
 **Status**: Active
 **Category**: Standards (Lifecycle Management)
 **Format Version**: 1.2
 **Created**: 2025-12-27
-**Updated**: 2026-11-30
+**Updated**: 2026-12-21
 **Author**: aget-framework
 **Location**: `aget/specs/AGET_MIGRATION_SPEC.md`
 
@@ -684,6 +684,23 @@ The SYSTEM shall classify artifacts by lineage before drift analysis during migr
 
 ---
 
+### CAP-MIG-021: Release Tests and Declared Scan in the Launch Packet
+
+| ID | Pattern | Statement |
+|----|---------|-----------|
+| CAP-MIG-021-01 | event-driven | WHEN the migration kit prepares a receiver's launch packet, THEN it SHALL read the `source_tests` of the target release's mandatory changes from the deployment specification at the release tag, and record each one for that receiver as run or as not run with the reason. |
+| CAP-MIG-021-02 | conditional | IF the receiver holds the release's copy of a declared source test, or a copy merged with it, when its tests run, THEN the session instructions SHALL name one pytest command for it, before the final full suite run. |
+| CAP-MIG-021-03 | prohibited | The kit SHALL NOT add a permission rule, an exact-command grant or a writable path for a release test or a declared scan. |
+| CAP-MIG-021-04 | ubiquitous | The packet SHALL show the security scan that the receiver's own CI declares as data (tool, place, blocking or not, thresholds, exclusions), SHALL report `no scan declared` as its own result and never as a pass, SHALL report as not known what the workflow text does not settle, and SHALL NOT instruct the session to run the scan. |
+| CAP-MIG-021-05 | conditional | IF the deployment specification at the release tag is malformed, THEN the kit SHALL refuse to make a packet. |
+| CAP-MIG-021-06 | prohibited | Reading the release's checks and the receiver's declared scan SHALL NOT start a process or write a file. |
+
+**Why**: the kit's fixed validation commands were written for one earlier release. They do not exercise what a later release changed, so a receiver could read as migrated while a new behaviour was missing.
+
+**Limits**: the declared scan is shown, not run, so a failing scan can still surface in the receiver's own CI after the migration. The scan reader recognises a named set of scanners by the text of workflow files; a scan started another way reads `no scan declared`.
+
+---
+
 ## Authority Model
 
 ```yaml
@@ -859,6 +876,9 @@ theoretical_basis:
 | V-MIG-009 | CAP-MIG-001-04 | manual | Fleet migration uses pilot phase before full rollout |
 | V-MIG-020a | CAP-MIG-020-02 | automated | A receiver file equal to a registered delivered version classifies as replaceable (`write-delivered`); one changed byte classifies as `hold` |
 | V-MIG-020b | CAP-MIG-020-03 | automated | Negative control: a receiver file sharing every line with the delivered version but reordered classifies as `hold` |
+| V-MIG-021a | CAP-MIG-021-01, -02, -05 | automated | `tests/migration_kit/test_migration_kit_release_tests_in_packet.py`: a release test that the receiver holds is named before the final full run, any other one is listed with its reason, and a malformed specification is refused |
+| V-MIG-021b | CAP-MIG-021-03 | automated | Same file: the permission rules, exact commands and write set are equal with and without release tests and a declared scan |
+| V-MIG-021c | CAP-MIG-021-04, -06 | automated | `tests/migration_kit/test_migration_kit_member_scan_declared.py` and `test_migration_kit_release_checks_declared.py`: declared, non-blocking and absent scans read differently, and the readers start no process |
 
 ### Validation Commands
 
@@ -920,8 +940,8 @@ graduation:
 
 ---
 
-*AGET Migration Specification v1.7.0*
+*AGET Migration Specification v1.8.0*
 *Format: AGET_SPEC_FORMAT v1.2 (EARS + SKOS)*
 *Part of v3.0.0 Lifecycle Management - Gap C3*
-*Enhanced: CAP-MIG-014 (legacy handling), CAP-MIG-015 (behavioral validation), CAP-MIG-017 (remote supervisor), CAP-MIG-018 (lineage classification), CAP-MIG-020 (delivered-version recognition)*
+*Enhanced: CAP-MIG-014 (legacy handling), CAP-MIG-015 (behavioral validation), CAP-MIG-017 (remote supervisor), CAP-MIG-018 (lineage classification), CAP-MIG-020 (delivered-version recognition), CAP-MIG-021 (release tests and declared scan)*
 *"Controlled transitions enable safe evolution."*

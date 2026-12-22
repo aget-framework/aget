@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.40.0** (2026-12-22) — Release record; verify publication via the annotated tag and GitHub Release object
+
+Hardening: an upgrade runs the release's own tests in each member and shows the security scan the member declares; the templates' MD5 file fingerprints are marked as non-security; supervisors get a weekly friction page with a line for the principal's choice; contributors sign off their commits. See `release-notes/v3.40.0.md`.
+
 **v3.39.1** (2026-12-18) — Patch; verify publication via the annotated tag and GitHub Release object
 
 Four bug fixes (a security-scan flag on the friction review, a retry that reported success without a recovery mark, a same-minute session-record overwrite, an MD5 fingerprint flag in `fleet_scope.py`). No new capability.

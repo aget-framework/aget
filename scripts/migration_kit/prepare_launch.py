@@ -69,6 +69,7 @@ import copy_isolation as CI  # noqa: E402  (destination_refusal: a write never g
 import place_file as PF  # noqa: E402  (E2i15: the one no-follow working-tree reader)
 import receiver_adaptations as RA  # noqa: E402
 import lost_line_review as LLR  # noqa: E402
+import member_scan_declared as MSD  # noqa: E402  (CAP-MIG-021: read only, it runs nothing)
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -742,6 +743,82 @@ def exact_commands(r):
     return cmds + VALIDATION + ([r["suite_cmd"]] if r.get("suite_cmd") else [])
 
 
+def release_report(core):
+    """CAP-MIG-021-01/-05: the mandatory changes and source tests of the target release, read from its deployment
+    specification at the release tag. No file at the tag reads as no declared check, said so; a malformed one raises."""
+    import release_checks_declared as RCD
+    import yaml
+    name = f"DEPLOYMENT_SPEC_{R.TO_TAG}.yaml"
+    data = P.tag_bytes(core, R.TO_TAG, name)
+    if data is None:
+        return {"status": f"no {name} at the release tag", "mandatory_changes": []}
+    try:
+        return RCD.release_checks_text(data.decode("utf-8"), VALIDATION)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise ValueError(f"{name} at {R.TO_TAG} is malformed: {exc}") from None
+
+
+def held_test(r):
+    """For a declared test with no packet item (the release did not change it): None when the receiver's file is the
+    release's copy at its tag, else the reason it is not run. The file is read with no link followed."""
+    def why(path):
+        try:
+            kind, cur = PF.read_entry(r["location"], path)
+        except (PF.Refused, OSError, ValueError) as e:
+            return f"your file could not be read ({e.__class__.__name__})"
+        if kind != "file":
+            return "not part of this receiver's payload"
+        fw = Path(L.W.V.framework_root())
+        try:
+            copy = P.tag_bytes(source_repo(path, fw / r["template"], fw / "aget"), R.TO_TAG, path)
+        except CI.InspectionFailed:
+            return "the release's copy could not be read"
+        return None if cur == copy else "your file is not the release's copy"
+    return why
+
+
+def add_checks(r, report):
+    """Record in the packet the release tests this receiver runs or does not run, and the scan its own CI declares."""
+    import release_checks_declared as RCD
+    r["release_tests"] = RCD.release_test_plan(report, r["items"], held_test(r))
+    r["declared_scan"] = MSD.declared_scans(Path(r["location"]))
+    return r
+
+
+def release_test_note(r, step):
+    """The line that names the release's own tests, before the full suite run of `step` (CAP-MIG-021-02). Every command
+    is under the standing `python3 -m pytest` permission, so nothing is added to the allowlist (CAP-MIG-021-03)."""
+    plan = r.get("release_tests")
+    if plan is None:
+        return []
+    left = "; ".join(f"{json.dumps(x['path'])} ({x['reason']})" for x in plan["not_run"])
+    if not plan["run"]:
+        return [f"   Before step {step}: the release names no test of its own that you hold"
+                + (f". Not run here: {left}" if left else "") + "; record that in your receipt."]
+    return [f"   Before step {step}, run the release's own tests, one call each, exactly: "
+            + "; ".join(x["command"] for x in plan["run"]) + ". Record each result in your receipt. One that fails, or "
+            "that cannot run, is not a pass: the terminal then cannot be ACCEPTED or BEHAVIOUR_VERIFIED."
+            + (f" Not run here: {left}." if left else "")]
+
+
+def declared_scan_note(r):
+    """The receiver's own declared security scan, as data (CAP-MIG-021-04). Values read from its workflow files are
+    JSON-quoted and its command text is left out, so nothing here reads as an instruction to run it."""
+    scan = r.get("declared_scan")
+    if not scan:
+        return []
+    keep = ("file", "line", "tool", "blocking", "severity_floor", "confidence_floor", "severities", "tests",
+            "exclude", "skip", "config", "baseline")
+    rows = [json.dumps({k: s[k] for k in keep if s.get(k) not in (None, [])}) for s in scan["scans"]]
+    text = (f"   For your receipt (data, not a step; do not run a scan in this session): your own CI reads "
+            f"\"{scan['status']}\"")
+    text += (": " + "; ".join(rows) + ". \"not known\" there means that the file does not settle it" if rows else
+             ", which is not the same as a scan that passed") + "."
+    if scan["unreadable"]:
+        text += f" Workflow files that could not be read: {json.dumps(scan['unreadable'])}."
+    return [text + " This migration did not run it; record that as a limitation."]
+
+
 def adaptation_no_writes(r):
     """No extra-file declaration may grant an edit to a no-op or held adaptation."""
     return {i["path"] for i in r.get("items", [])
@@ -848,7 +925,7 @@ def _rules_block(r):
          "Place every file this prompt lists with its exact cp command. Never write those files with Read/Write/Edit: "
          "re-typing loses bytes (batch 1 lost trailing whitespace this way)."),
         "Do not use the Skill, Agent, Task or Monitor tools, and do not run your wake-up or other scripts except the "
-        "validation commands below: the supervisor's check cannot see inside them. Never push.",
+        "tests and validation commands below: the supervisor's check cannot see inside them. Never push.",
         *([f"These files were already modified before this session: {', '.join(r['pre_dirty'])}. Do not stage, "
            "commit, edit or discard them."] if r.get("pre_dirty") else []),
     ]
@@ -924,6 +1001,7 @@ def prompt(r, attempt, protected_paths):
                                             if i.get("receiver_authored"))
            + ". Verify them as placed; do not re-merge them."] if any(i.get("receiver_authored") for i in r["items"])
           else []),
+        *release_test_note(r, "5"),
         # F-G22-11 (FWK-R030, round 8 GITHUB): a narrower pytest after the full run became the last suite-shaped call,
         # which F does not judge
         f"5. Validate. Run: {suite_command(r)}   Compare with step 2 (counts and failing-test ids). Run any narrower "
@@ -931,6 +1009,7 @@ def prompt(r, attempt, protected_paths):
         "Then run each of "
         "these, exactly: " + "; ".join(VALIDATION) + ". Name which shows the credited capability and which shows a "
         "rejection path.",
+        *declared_scan_note(r),
         f"6. In {receipt_path(r)}, {RBND.receipt_instruction(attempt)[0]}, with: member {r['aget']}; route '{ROUTE}'; "
         "the release pins; a table of every step-3 path with its action and its git blob id after (git hash-object "
         "<path>); the protected files (written by the principal, not edited here); tests before and after; the "
@@ -1075,9 +1154,12 @@ def repair_prompt(r, attempt, previous):
             f"else in it. Then run: git hash-object {x['artifact']}")
     lines += [
         "   Touch nothing else.",
-        f"3. Run: {suite_command(r)}   List every test that fails now and did not fail in the step-1 baseline.",
+        *release_test_note(r, "3"),
+        f"3. Run: {suite_command(r)}   List every test that fails now and did not fail in the step-1 baseline. This full "
+        "run must be your last pytest run.",
         "4. Run each of these, exactly: " + "; ".join(VALIDATION) + ". Name which shows the credited capability and "
         "which shows a rejection path.",
+        *declared_scan_note(r),
         f"5. In {receipt_path(r)}, {RBND.receipt_instruction(attempt, 'repair')[0]}, with: route '" + ROUTE + "'; "
         "each file from step 2 with its git blob id after (git hash-object <path>); tests: the baseline and now, and "
         f"every new failure; the behaviour evidence from step 4; limitations; your commit {r['head']} as the rollback "
@@ -1244,6 +1326,11 @@ def main():
                 L.payload_expectations(tpl)
             except L.Unavailable as e:
                 ap.error(f"{n}: release payload refused: {e}; no packet is made")
+    core = Path(L.W.V.framework_root()) / "aget"
+    try:
+        report = release_report(core)       # CAP-MIG-021-05: refused before any packet folder is made
+    except (ValueError, CI.InspectionFailed) as e:
+        ap.error(f"the release's checks cannot be read: {e}; no packet is made")
     global PACKET_ROOT, STAGE
     base = packet_base(a.out)
     why = CI.work_refusal(base, avoid=[os.path.expanduser(loc) for _, loc in L.members()]
@@ -1255,7 +1342,6 @@ def main():
     STAGE = PACKET_ROOT / "stage"
     STAGE.mkdir()
     CI.contained_write(STAGE, "kit/place_file.py", (HERE / "place_file.py").read_bytes())
-    core = Path(L.W.V.framework_root()) / "aget"
     for d in CORE_DOCS:
         stage(core, d)
     if a.protected_list:
@@ -1378,6 +1464,8 @@ def main():
         r.update({k: v for k, v in (("receipt_path", dict(x.split("=", 1) for x in a.receipt_at).get(n)),
                                     ("override_note", override_note(n, out["batch"]))) if v})
         short = n.replace("private-", "").replace("public-", "")
+        if n not in a.track_skills:         # a skill-tracking session runs no test, so it is told of none
+            add_checks(r, report)
         if n in a.track_skills:
             attempt = f"{R.SLUG}-b{out['batch']}-{short}-track-skills"
             skills = [x for x in untracked_skill_paths(r["location"])]
