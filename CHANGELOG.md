@@ -11,11 +11,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.39.1**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.40.0**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.40.0] - 2026-12-22
+
+Previous release: v3.39.1. Supported upgrade route: v3.39.1 to v3.40.0 in one hop.
+
+### Added
+
+- **Weekly friction report** (`scripts/friction_weekly_report_ext.py`, core and supervisor template): turns one ranked friction review into a dated page with a line where the principal types a choice. If the review is not complete, the page says so, calls the order provisional and names every member that did not read complete.
+- **Release tests in the migration launch packet** (`scripts/migration_kit/prepare_launch.py`, `release_checks_declared.py`): a member's upgrade instructions name the release's own tests that the member holds, one pytest command each, before the last full test run. Tests that do not apply are listed with the reason.
+- **Declared security scan in the launch packet** (`scripts/migration_kit/member_scan_declared.py`): the packet shows which security scan the member's own CI declares. The migration does not run that scan.
+- **Contributor sign-off** (`CONTRIBUTING.md`): every commit in a pull request carries a Developer Certificate of Origin 1.1 sign-off (`git commit -s`).
+- **Specifications**: CAP-SEC-009 (non-security digests are marked; `specs/AGET_SECURITY_SPEC.md` 1.2.0) and CAP-MIG-021 (release tests and declared scan in the launch packet; `specs/AGET_MIGRATION_SPEC.md` 1.8.0).
+
+### Fixed
+
+- In all 13 templates, the MD5 file fingerprint in `scripts/fleet_scope.py` (and in `sync_checker.py`, which 5 of them have) is marked `usedforsecurity=False`, so Bandit rule B324 no longer reports it. The fingerprint values are unchanged. The core copy was fixed in v3.39.1.
+- The two by-hand routes of `sops/SOP_fleet_migration.md` (the supervisor's own upgrade, and a pilot upgraded by hand) apply every script and test that a release added or changed. Before, they copied three session scripts only, so a supervisor could read 3.40.0 without this release's files.
+- The version edits in the same file change only the version number; before, a pilot upgraded by hand lost any text that followed `@aget-version` on its line. A second run of the by-hand routes keeps a merge in progress, and the routes stop when one of the three session script paths is a folder.
+
+### Behaviour changes
+
+- `prepare_launch.py` stops, and makes no packet, when the target release's deployment specification is malformed.
+- A release test that fails, or cannot run, keeps that member's upgrade from being recorded as accepted.
+
+No breaking change. For details see [release-notes/v3.40.0.md](release-notes/v3.40.0.md).
 
 ## [3.39.1] - 2026-12-18
 

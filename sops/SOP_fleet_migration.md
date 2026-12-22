@@ -1,9 +1,9 @@
 # SOP: Fleet Migration
 
-**Version**: 1.11.0
+**Version**: 1.12.0
 **Status**: Active
 **Created**: 2026-01-05
-**Updated**: 2026-11-30
+**Updated**: 2026-12-21
 **Owner**: aget-framework
 **Implements**: CAP-MIG-017 (Remote Supervisor Upgrade), SD-3 wave-sequencing (v1.6.0)
 **Related**: L455 (AGENTS.md Invocation Verification), L457 (Cross-Machine Pre-Flight), AGET_RELEASE_SPEC, prior internal authoring plan
@@ -61,25 +61,26 @@ Fleet migration proceeds in three sequential waves. Each wave SHALL complete bef
 
 ### Wave-0 Supervisor Self-Upgrade
 
-After seeding and before starting the pilots, complete these steps from the supervisor's own repository. Wave 0 runs after publication: the release tag (`v<release-version>`, for this release `v3.39.1`) must exist in the core framework and supervisor-template clones. Keep those clones at their verified release-tag commits. **Phase 0.5: Remote Supervisor Pre-Flight** establishes framework clone freshness only; **V0.5.3: Framework Version Verification** reads the framework clone, not the supervisor.
+After seeding and before starting the pilots, complete these steps from the supervisor's own repository. Wave 0 runs after publication: the release tag (`v<release-version>`, for this release `v3.40.0`) must exist in the core framework and supervisor-template clones. Keep those clones at their verified release-tag commits. **Phase 0.5: Remote Supervisor Pre-Flight** establishes framework clone freshness only; **V0.5.3: Framework Version Verification** reads the framework clone, not the supervisor.
 
 1. **Apply the release payload, preserving local script changes.** Before changing `aget_version`, read the supervisor's current value as `<from-version>`. For each of `scripts/wake_up.py`, `scripts/wind_down.py` and `scripts/health_check.py`, compare its current copy with the supervisor template's copy at `v<from-version>`, not with the new release. Use the verified supervisor-template tags; a missing from-version tag requires a merge review without a baseline. From the supervisor root, adjust `SUPERVISOR_TEMPLATE` to the local clone and run:
 
    ```bash
-   RELEASE_VERSION=3.39.1
+   RELEASE_VERSION=3.40.0
    SUPERVISOR_TEMPLATE=~/github/aget-framework/template-supervisor-aget
    FROM_VERSION=$(python3 -c "import json;print(json.load(open('.aget/version.json'))['aget_version'])") || exit 1
    # FROM_VERSION is <from-version>, captured before updating the version carriers.
    UPGRADE_REVIEW=$(mktemp -d "${TMPDIR:-/tmp}/wave0-v${RELEASE_VERSION}.XXXXXX") || exit 1
    mkdir -p scripts
    for name in wake_up wind_down health_check; do
+     [ ! -d "scripts/${name}.py" ] || exit 1
      git -C "$SUPERVISOR_TEMPLATE" show "v${RELEASE_VERSION}:scripts/${name}.py" \
        > "$UPGRADE_REVIEW/${name}.new.py" || exit 1
      if git -C "$SUPERVISOR_TEMPLATE" rev-parse --verify "refs/tags/v${FROM_VERSION}^{commit}" >/dev/null 2>&1; then
        git -C "$SUPERVISOR_TEMPLATE" show "v${FROM_VERSION}:scripts/${name}.py" \
          > "$UPGRADE_REVIEW/${name}.from.py" || exit 1
      else
-       cp "$UPGRADE_REVIEW/${name}.new.py" "scripts/${name}.py.v${RELEASE_VERSION}" || exit 1
+       [ -e "scripts/${name}.py.v${RELEASE_VERSION}" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "scripts/${name}.py.v${RELEASE_VERSION}" || exit 1
        printf 'MERGE REQUIRED: scripts/%s.py; no from-version tag v%s; new release beside it as .py.v%s\n' "$name" "$FROM_VERSION" "$RELEASE_VERSION"
        continue
      fi
@@ -91,11 +92,33 @@ After seeding and before starting the pilots, complete these steps from the supe
        diff_status=$?
        [ "$diff_status" -eq 1 ] || exit "$diff_status"
        cat "$UPGRADE_REVIEW/${name}.diff" || exit 1
-       cp "$UPGRADE_REVIEW/${name}.new.py" "scripts/${name}.py.v${RELEASE_VERSION}" || exit 1
+       [ -e "scripts/${name}.py.v${RELEASE_VERSION}" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "scripts/${name}.py.v${RELEASE_VERSION}" || exit 1
        printf 'MERGE REQUIRED: scripts/%s.py; new release beside it as .py.v%s\n' "$name" "$RELEASE_VERSION"
      fi
    done
    ```
+
+   Then apply the other scripts and tests that the release added or changed in the supervisor template. In the same shell:
+
+   ```bash
+   git -C "$SUPERVISOR_TEMPLATE" diff --name-only --diff-filter=AM "v${FROM_VERSION}" "v${RELEASE_VERSION}" -- scripts tests \
+     > "$UPGRADE_REVIEW/release_files.txt" || exit 1
+   while IFS= read -r payload; do
+     case "$payload" in scripts/wake_up.py|scripts/wind_down.py|scripts/health_check.py) continue ;; esac
+     mkdir -p "$(dirname "$payload")" "$UPGRADE_REVIEW/$(dirname "$payload")"
+     git -C "$SUPERVISOR_TEMPLATE" show "v${RELEASE_VERSION}:${payload}" > "$UPGRADE_REVIEW/${payload}.new" || exit 1
+     git -C "$SUPERVISOR_TEMPLATE" show "v${FROM_VERSION}:${payload}" > "$UPGRADE_REVIEW/${payload}.from" 2>/dev/null || rm -f "$UPGRADE_REVIEW/${payload}.from"
+     if [ ! -e "$payload" ] || cmp -s "$UPGRADE_REVIEW/${payload}.from" "$payload"; then
+       cp "$UPGRADE_REVIEW/${payload}.new" "$payload" || exit 1
+       printf 'APPLIED: %s\n' "$payload"
+     elif ! cmp -s "$UPGRADE_REVIEW/${payload}.new" "$payload"; then
+       [ -e "${payload}.v${RELEASE_VERSION}" ] || cp "$UPGRADE_REVIEW/${payload}.new" "${payload}.v${RELEASE_VERSION}" || exit 1
+       printf 'MERGE REQUIRED: %s; new release beside it as .v%s\n' "$payload" "$RELEASE_VERSION"
+     fi
+   done < "$UPGRADE_REVIEW/release_files.txt"
+   ```
+
+   This list needs the from-version tag; without it the command stops, and each file the release's deployment specification names for the supervisor is compared by hand. A `MERGE REQUIRED` file is merged as below. A second run keeps a new-release copy that is already there, so a merge begun in it is not lost.
 
    With a from-version tag available, a missing script or one identical to its from-version template copy is replaced with the new release's copy. A changed script is kept in place with the new copy beside it as `scripts/<name>.py.v${RELEASE_VERSION}`. If the from-version tag is absent, keep each local script, write the new copy as the sidecar and print `MERGE REQUIRED`: there is no baseline to compare against. A failed payload `git show` or comparison error stops the procedure; it is not evidence that a script is unchanged. Retain each comparison's output in `UPGRADE_REVIEW/<name>.diff` and the available from-version files in `UPGRADE_REVIEW` until the upgrade is verified.
 
@@ -619,7 +642,7 @@ After B8a, leave the tree and HEAD unchanged: B10's `push_batch.py` checks both 
 | # | Step | Tool / act | Passes when | Who |
 |---|---|---|---|---|
 | B0 | **Membership** | `python3 scripts/migration_kit/fleet_ledger.py --online --json B/FLEET_LEDGER.json`; take its unmet rows. *(No membership tool ships yet: check each by hand. The ledger prints no template for a member not yet migrated; resolve it with `python3 -c "import sys; sys.path.insert(0, 'scripts/migration_kit'); import fleet_ledger as L; print(L.resolve_template('<member folder>', '<member name>'))"` (pass the member's name as the register lists it: a template ruling in `records.json` is looked up by that name, as the prepare tools do). For a live session, list the processes whose working folder is the member's (`lsof -a -d cwd`, filtered on its path). A batch may take any subset of the unmet rows: say which and why in B13. `wave_readiness.py`'s own run needs four instruments the kit does not ship, and says so before writing anything.)* | Template resolves without a new ruling; the Aget's HEAD equals its remote with no held commits (else drop it with the reason, or include held commits only under a push line that names them); tree clean, or dirty only on paths the migration does not write; no live session in that tree | supervisor |
-| B1 | **Prepare** (the B1 tools read each member; they write the `--out` files, `B/WRITE_LIST_scope.json` beside the write list, and the packet root: a new folder beside the `--out` packet under `B/<release>/packets/` (or under `$AGET_MIGRATION_PACKET_BASE`), which must lie outside every repository and every member. It holds the `stage` folder, sealed (not writable, every file's digest in the packet) before the packet file is written, and one baseline folder per member, open until that member's launch at B8) | `python3 scripts/migration_kit/prepare_batch.py --batch N --out B/PROTECTED_LIST.json NAMES`, then `python3 scripts/migration_kit/prepare_launch.py --batch N --protected-list B/PROTECTED_LIST.json --placed-by-apply --out B/LAUNCH_PACKET.json NAMES`, then `python3 scripts/migration_kit/prepare_write_list.py --protected B/PROTECTED_LIST.json --packet B/LAUNCH_PACKET.json --out B/WRITE_LIST.json`, then `python3 scripts/migration_kit/plan_protected.py --list B/WRITE_LIST.json` (the trial run: it calls the apply script's own planning and contains no write) | Inspect retained external symlinks and exclude tracked compiled caches from the approved payload before apply; preserve receiver extensions. Lists and packet written; receiver bounds (`check_batch_scope.py`) exit 0 or a recorded override (else the list marks the Aget `blocked`); trial run clean. No B1 tool prints a git-ignored warning, so a quiet run says nothing about ignored paths. Check by hand: an op with `"tracked": false` in `B/PROTECTED_LIST.json`, or a receiver's non-empty `untracked_protected` in `B/LAUNCH_PACKET.json`, names a protected path git does not track; for each, `git -C <member> check-ignore -v <path>` prints the rule that ignores it, or nothing when the path is only new. A member whose protected files are ignored needs a skill-tracking pass as its own earlier batch, or its push cannot carry them (B10 prints NOT PUSHED for it). Run each receiver's own lint config over the release bytes, which are in the packet's `stage` folder (for example `ruff check --config <member>/ruff.toml <stage>`). A *blocking gate* is a check that a hook, a workflow or the member's suite runs, so that a finding would stop its commit, push or CI: raise such a finding for a ruling before B2. A check nothing runs is disclosed in the B4 request, not a stop. A member dropped later is re-listed with `python3 scripts/migration_kit/prepare_write_list.py ... --drop AGET=REASON`. That marks it `blocked` in the write list only, as the bounds check does. B7 skips a `blocked` member, but `launch_batch.py` and `push_batch.py` read the packet and never the list. So after any drop or `blocked` mark, either rebuild the packet without the member (re-run this step with the remaining names; the later steps then read the new packet and list), or pass `--only` with the remaining members at B6, B8 and B10. Otherwise the member is still launched: as a migrating member it gets a baseline session and a migration session that is told its files were already placed and to set the version and commit. Operator rule, not enforced by the tool. Two fixed values to know: unless `--route "<label>"` is passed to `prepare_launch.py`, a fixed route text written for an earlier batch is what a migrating member is told to record in its version history and receipt, and a repair member in its receipt only (a track-skills prompt carries no route); and each migrating and repair member is told to run three fixed validation commands written for the 3.35.0 features (a track-skills member is allowed them but not told to run them). F-5 is fixed: the default member suite command is `python3 -m pytest -q -p no:cacheprovider`, which avoids creating `.pytest_cache/.gitignore` in a fresh checkout; the baseline and rehearsals also disable the cache provider, and an explicit `--suite-cmd` still overrides the default. K-1 remains a named cost: templates declare no write scope and need the principal's recorded scope override. Named limit F-6: to tell the member not to substitute a targeted test for its declared suite, pass `--extra-step "AGET=For pytest, run only the declared step-5 suite command; do not run targeted test commands."`; replace `AGET` with the register name. The extra step is an instruction only, not enforcement; the other required validation commands still apply. | supervisor |
+| B1 | **Prepare** (the B1 tools read each member; they write the `--out` files, `B/WRITE_LIST_scope.json` beside the write list, and the packet root: a new folder beside the `--out` packet under `B/<release>/packets/` (or under `$AGET_MIGRATION_PACKET_BASE`), which must lie outside every repository and every member. It holds the `stage` folder, sealed (not writable, every file's digest in the packet) before the packet file is written, and one baseline folder per member, open until that member's launch at B8) | `python3 scripts/migration_kit/prepare_batch.py --batch N --out B/PROTECTED_LIST.json NAMES`, then `python3 scripts/migration_kit/prepare_launch.py --batch N --protected-list B/PROTECTED_LIST.json --placed-by-apply --out B/LAUNCH_PACKET.json NAMES`, then `python3 scripts/migration_kit/prepare_write_list.py --protected B/PROTECTED_LIST.json --packet B/LAUNCH_PACKET.json --out B/WRITE_LIST.json`, then `python3 scripts/migration_kit/plan_protected.py --list B/WRITE_LIST.json` (the trial run: it calls the apply script's own planning and contains no write) | Inspect retained external symlinks and exclude tracked compiled caches from the approved payload before apply; preserve receiver extensions. Lists and packet written; receiver bounds (`check_batch_scope.py`) exit 0 or a recorded override (else the list marks the Aget `blocked`); trial run clean. No B1 tool prints a git-ignored warning, so a quiet run says nothing about ignored paths. Check by hand: an op with `"tracked": false` in `B/PROTECTED_LIST.json`, or a receiver's non-empty `untracked_protected` in `B/LAUNCH_PACKET.json`, names a protected path git does not track; for each, `git -C <member> check-ignore -v <path>` prints the rule that ignores it, or nothing when the path is only new. A member whose protected files are ignored needs a skill-tracking pass as its own earlier batch, or its push cannot carry them (B10 prints NOT PUSHED for it). Run each receiver's own lint config over the release bytes, which are in the packet's `stage` folder (for example `ruff check --config <member>/ruff.toml <stage>`). A *blocking gate* is a check that a hook, a workflow or the member's suite runs, so that a finding would stop its commit, push or CI: raise such a finding for a ruling before B2. A check nothing runs is disclosed in the B4 request, not a stop. A member dropped later is re-listed with `python3 scripts/migration_kit/prepare_write_list.py ... --drop AGET=REASON`. That marks it `blocked` in the write list only, as the bounds check does. B7 skips a `blocked` member, but `launch_batch.py` and `push_batch.py` read the packet and never the list. So after any drop or `blocked` mark, either rebuild the packet without the member (re-run this step with the remaining names; the later steps then read the new packet and list), or pass `--only` with the remaining members at B6, B8 and B10. Otherwise the member is still launched: as a migrating member it gets a baseline session and a migration session that is told its files were already placed and to set the version and commit. Operator rule, not enforced by the tool. Two fixed values to know: unless `--route "<label>"` is passed to `prepare_launch.py`, a fixed route text written for an earlier batch is what a migrating member is told to record in its version history and receipt, and a repair member in its receipt only (a track-skills prompt carries no route); and each migrating and repair member is told to run three fixed validation commands written for the 3.35.0 features (a track-skills member is allowed them but not told to run them). From 1.12.0 each migrating and repair member is also told, before its full suite run, to run every test that the target release's deployment specification names for its mandatory changes and that the member holds; `release_tests` in the packet lists each declared test as run or not run with the reason. The packet also shows, in `declared_scan` and in the prompt, the security scan the member's own CI declares. The scan is data: the session is told not to run it, so a failing scan can still surface in the member's CI after the push. Neither adds a permission rule (CAP-MIG-021). A malformed deployment specification refuses the packet. F-5 is fixed: the default member suite command is `python3 -m pytest -q -p no:cacheprovider`, which avoids creating `.pytest_cache/.gitignore` in a fresh checkout; the baseline and rehearsals also disable the cache provider, and an explicit `--suite-cmd` still overrides the default. K-1 remains a named cost: templates declare no write scope and need the principal's recorded scope override. Named limit F-6: to tell the member not to substitute a targeted test for its declared suite, pass `--extra-step "AGET=For pytest, run only the release tests named before step 5 and then the declared step-5 suite command; run no other targeted test command."`; replace `AGET` with the register name. The extra step is an instruction only, not enforcement; the other required validation commands still apply. | supervisor |
 | B2 | **Packet rehearsal** — on copies, no model | `python3 scripts/migration_kit/rehearse_batch2.py --packet B/LAUNCH_PACKET.json --list B/WRITE_LIST.json --scratch <dir> --out B/V36_RESULT.json [--sibling-read AGET=REL ...]` | Every member PASS: no new test failure against its own baseline. The tool rehearses every member even when one is refused, and writes a verdict for each; a member that reads `REFUSED: <why>` fails the step until it is dropped or resolved as the B2 route below says, and B2 is then re-run (after B1 when the packet changes); for a migrating member each listed write equals the digest the list gives it (`post`); blind spots recorded. Declare at B1 every folder outside an Aget that its tests read (`python3 scripts/migration_kit/prepare_launch.py --sibling-read AGET=REL`): a copy without it fails for the wrong reason. The tool refuses, before it makes anything, a `--scratch` work root that lies inside any git repository, that is, holds or lies inside a member, a declared sibling's source folder or the framework root, or for which git cannot say whether it lies in a repository; each run copies into a fresh run folder made in it, removes nothing, and names that run folder in its result. Before it copies a member, it refuses a copy folder that would be the member's own folder, hold it or lie inside it, and it refuses a copy (of the member or of a declared sibling) in which git would act on another working tree or git folder: nothing is then run in the copy. So is a copy in which any symbolic link, a hook link included, leads outside the run's folder (the copy, or the folder that holds it and its declared siblings); a hook linked into the member's own tree is admitted. A copy of the member that has no `.git` of its own (a member inside a shared repository) is refused the same way. So is a copy whose git configuration (the member's own, global or system) holds an `includeIf` with an `onbranch:` or `hasconfig:` condition, or an include of a file inside the repository: an operator whose global or system git configuration uses such an include is refused until it is moved out of that file for the run or given a `gitdir:` condition (the refusal names the file and the entry). No kit route rehearses such a member, so drop it (B0: a batch may take any subset of the unmet rows; `python3 scripts/migration_kit/prepare_write_list.py ... --drop AGET=REASON`, then rebuild the packet at B1) and record why in B13; and remote definitions under `.git/remotes/` or `.git/branches/` are deleted. Not closed, here and at B3, B8a and the after-run confirmation run: a sibling folder with no `.git` at its top is copied with only the link test, and git run in its copy acts on any repository that encloses it; a symbolic link that code in the copy makes after the link test; a repository nested deeper inside a copied sibling; a submodule; a branch whose remote is a path with no remote section; a remote added during the run; a push to an explicit URL or path; the object store's `alternates` file; hooks; what code does after it starts. A hook the member installed as a symbolic link that the copy's link test refuses makes that member's copy refused. There are two routes, and the one taken is recorded in B13. Either drop the member as above. Or, if the principal wants it in this batch: changing the hook is an act on that receiver's own check inputs, so it needs a line (Line-need test). It is the principal's line, submitted in that receiver's own session (Receiver sittings; `open_receiver.py`). It is never a write by the supervisor or by a kit tool into the member's `.git/hooks`. After it, re-run B1 and B2 for the batch. Before it writes in its copy, the rehearsal refuses a path that is or goes through a symbolic link. A member's copy loses its remotes; a sibling's copy keeps them with a push URL that cannot resolve. Named limit F-3: the supervisor template's `test_template_size_buffer` calls `pytest.skip()` at run time when `AGENTS.md` is at least 25,000 characters, which reads INCONCLUSIVE here. Drop that member from the batch and record the runtime-skip reason; do not count it as PASS. | supervisor |
 | B3 | **Session rehearsal** — headless, on a copy: a baseline session, then the migration session, as at the real launch (a track-skills receiver gets no baseline session). `rehearse_v37.py` makes the copy, tests that git run in the copy acts on the copy, removes the copy's remotes and writes a marker file into the copy's `.git` folder (`aget_rehearsal_copy.json`, naming the SHA-256 of the packet file's bytes and the member); it is not on the session's allow list and asks for no typed line. Before it makes anything it refuses a `--scratch` work root that lies inside any git repository, that is, holds or lies inside a member, a declared sibling's source folder or the framework root, or for which git cannot say whether it lies in a repository; it then makes a fresh run folder in it for this run's copies, and `<scratch>/evidence` for the evidence. Before it copies a member it refuses a copy folder that is the member's own folder, holds it or lies inside it (reason `copy not made`). Nothing is removed to make room, and run folders are kept (removing old ones is yours). The rehearsal's result does not name its run folder (the packet and repair rehearsals' results do). Each declared sibling's copy must pass the same git test and keeps its remotes with a push URL that cannot resolve. It calls `python3 scripts/migration_kit/launch_batch.py --launch --copy-root <copy>`, and that form of the launcher makes no authority check. The launcher refuses the folder (exit 2, reason printed) unless it is apart from the member's own folder (not the same folder, not inside it, not containing it, and not sharing its `.git` through a link), git run in it names the folder as its working tree and the folder's own `.git` as its git folder and common folder, it holds in its `.git` folder the marker file that `rehearse_v37.py` writes into each copy it makes, naming this packet file's digest and this member, has no git remote, and is at the packet's HEAD for that member. The git test asks git itself, with the environment the session gets: a copy whose `core.worktree` setting names the member (git commands in such a copy change the member's files), a linked worktree, a `commondir` file and a bare repository are refused, and so is an environment that holds `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` or `GIT_NAMESPACE`; the object store's `alternates` file and hooks are not read. The rehearsal makes the same git test on the copy before it runs any other git command there, applies the list or launches, and ends with the reason `copy not usable` when it fails. So a member whose `.git` is a file or a link, or whose config sets `core.worktree`, is not rehearsed by this tool: its remotes are not removed and nothing is applied. The tool refuses a `--scratch` inside any git repository, as above, and a member copy with no `.git` of its own. A packet file edited after the copy was made is refused for that copy: run `rehearse_v37.py` again. The marker is a plain file: anyone able to write it can forge it in another checkout that is apart from the member's folder, has no remote and is at the packet's HEAD, and the session rule covers `launch_batch.py` with any arguments. So do not run `python3 scripts/migration_kit/launch_batch.py --copy-root` outside this step: operator rule, enforced by the tool only as far as the tests above go. The session rehearsal (B3) reports a verdict only from its own run: the after-run record and the launch record that an earlier rehearsal left in its evidence folder are removed before the session launch, and a session launch that does not exit 0 gives no verdict (`session launch failed`), and the rehearsal's first act, before it reads the packet or makes a folder, is to write its result file as not finished; a run that stops after that leaves no earlier PASS for the approval step (B4). Each run's first act, before it parses its arguments, records the run in `runs.jsonl` beside the result file; a later step counts a result only when it is the last run recorded for that file and that run finished with those bytes. If the run cannot be recorded or the result file cannot be written, the tool stops there (exit 2) and a file from an earlier run may still count, so read the tool's exit before B4. A run that dies before its first act (the interpreter or an import fails), or that cannot append to its run log, leaves no run record, and the earlier result for that output stays current. The packet rehearsal (B2) and the repair rehearsal write their result files the same way. A batch made only of members that this tool cannot rehearse (a `.git` file or link, a `core.worktree` setting) has no B3 result and cannot be approved at B4 with the kit: stop and take it to the principal. The rehearsal costs model calls and several minutes a member | `python3 scripts/migration_kit/rehearse_v37.py --batch N --scratch <dir> --packet B/LAUNCH_PACKET.json --list B/WRITE_LIST.json --out B/V37_RESULT.json <the member with the most hooks among those B2 rehearsed to PASS>` | The copy's after-run check PASS, including F (no new failure in the session's own suite run); the packet root left as it was (a rehearsal's baseline is written inside its copy, and the launch replaces the packet's baseline path in the prompt with the copy's). Hooks-path limit: a member with `core.hooksPath=/dev/null` is refused because it does not name a hooks folder inside the run that the kit can judge. If no hooks are wanted, run `git config --local --unset-all core.hooksPath` in the member before the batch and check its result, then confirm that `git config --get-all core.hooksPath` prints nothing and exits 1. The first command clears all local values; if the effective setting still appears, stop and record it rather than treating the workaround as complete. With no effective setting, Git uses its default hooks location, so check that no hooks are installed there. | supervisor |
 | B4 | **List approval** | `python3 scripts/migration_kit/check_list_approvable.py --list B/WRITE_LIST.json --v36 B/V36_RESULT.json --v37 B/V37_RESULT.json` exit 0 (both results name this list's digest; the packet rehearsal's result carries a blind-spot report for each member that is not blocked and not track-skills, and no blind-spot test is matched by name to a file the batch writes for that member, unless it is passed as `--accept-blind TEST_ID`; the match is by name only, so a test that exercises a written file without naming it is not caught). After a `--drop` re-list the results name the rehearsed list, not the new one: copy the rehearsed list aside before re-listing (the re-list overwrites it) and add `--relisted-from <the rehearsed copy>`, which passes only when the two lists differ in nothing but newly blocked members (and `prepared_at`). It refuses a re-list in which a member the B3 result names is newly blocked. Each result must also be the current run at its output path (its run id is the last run started in `runs.jsonl` there, and that run finished with these bytes): a result file copied from another folder, or one a later run of the same output superseded, is refused even when it names this list's digest. The B3 result's digest is its recorded `list_sha256` only. A rebuilt packet is a new list: run B2 and B3 again. Then the principal types the batch line | The typed prompt that holds the line names the batch in its first batch list; `python3 scripts/migration_kit/record_authority.py --key N --line "<line>" --session <id> [--packet ...]` records it, and checks the line's provenance, prefix, length and batch, and, for a scope override, that the member is a receiver in `--packet` and is named in the typed prompt; it does not check the scope text or other recorded values against the line, which are the operator's. A receiver write-scope override is recorded with the batch line as `--scope-override AGET=SCOPE`. Every prompt containing that recorded scope quote is scope evidence and never authorizes launch, for any batch; this includes older and newer matches and resumed or forked transcript copies. Record every scope instruction, then type launch in a separate prompt without a scope quote. Prompt identity is its timestamp plus normalized full text, never its filename; scope history is searched across all readable transcripts for this project. The member's short name (without `private-`/`public-` and `-aget`) must be a whole word of the newest prompt that holds the line, outside any pasted block that sits among other words, and the recorded line itself need not name it. A line passed as the session's launch argument is not typed authority (`check_principal_line.py` exit 5): the principal types it again in the open session | principal |
@@ -843,7 +866,7 @@ Post-rollout, remember: **version-pass ≠ health-pass** — run the *full* `hea
 
 For each pilot agent:
 
-The kit route (Part B) is the supported path for v3.39.1 batches. When migrating a pilot by hand, step 2's copies apply only to a script that is absent or unchanged from the template copy at the member's from-version. Set `MEMBER_TEMPLATE` to the member's own template clone; its `v3.39.1` tag must exist after publication. For a changed script or a missing from-version tag, follow the same compare / keep / merge / suite procedure as **Wave-0 Supervisor Self-Upgrade**, step 1.
+The kit route (Part B) is the supported path for v3.40.0 batches. When migrating a pilot by hand, step 2's copies apply only to a script that is absent or unchanged from the template copy at the member's from-version. Set `MEMBER_TEMPLATE` to the member's own template clone; its `v3.40.0` tag must exist after publication. For a changed script or a missing from-version tag, follow the same compare / keep / merge / suite procedure as **Wave-0 Supervisor Self-Upgrade**, step 1.
 
 ```bash
 AGENT_PATH=~/github/{agent-name}
@@ -854,16 +877,17 @@ mkdir -p $AGENT_PATH/scripts
 # 2. Copy only scripts absent or unchanged from the member's from-version template; otherwise follow Wave-0 Supervisor Self-Upgrade step 1 (compare / keep / merge / suite).
 MEMBER_TEMPLATE=~/github/aget-framework/template-{archetype}-aget
 FROM_VERSION=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['aget_version'])" "$AGENT_PATH/.aget/version.json") || exit 1
-UPGRADE_REVIEW=$(mktemp -d "${TMPDIR:-/tmp}/pilot-v3.39.1.XXXXXX") || exit 1
+UPGRADE_REVIEW=$(mktemp -d "${TMPDIR:-/tmp}/pilot-v3.40.0.XXXXXX") || exit 1
 for name in wake_up wind_down health_check; do
-  git -C "$MEMBER_TEMPLATE" show "v3.39.1:scripts/${name}.py" \
+  [ ! -d "$AGENT_PATH/scripts/${name}.py" ] || exit 1
+  git -C "$MEMBER_TEMPLATE" show "v3.40.0:scripts/${name}.py" \
     > "$UPGRADE_REVIEW/${name}.new.py" || exit 1
   if git -C "$MEMBER_TEMPLATE" rev-parse --verify "refs/tags/v${FROM_VERSION}^{commit}" >/dev/null 2>&1; then
     git -C "$MEMBER_TEMPLATE" show "v${FROM_VERSION}:scripts/${name}.py" \
       > "$UPGRADE_REVIEW/${name}.from.py" || exit 1
   else
-    cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.39.1" || exit 1
-    printf 'MERGE REQUIRED: %s/scripts/%s.py; no from-version tag v%s; new release beside it as .py.v3.39.1\n' "$AGENT_PATH" "$name" "$FROM_VERSION"
+    [ -e "$AGENT_PATH/scripts/${name}.py.v3.40.0" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.40.0" || exit 1
+    printf 'MERGE REQUIRED: %s/scripts/%s.py; no from-version tag v%s; new release beside it as .py.v3.40.0\n' "$AGENT_PATH" "$name" "$FROM_VERSION"
     continue
   fi
   if [ ! -e "$AGENT_PATH/scripts/${name}.py" ]; then
@@ -874,19 +898,36 @@ for name in wake_up wind_down health_check; do
     diff_status=$?
     [ "$diff_status" -eq 1 ] || exit "$diff_status"
     cat "$UPGRADE_REVIEW/${name}.diff" || exit 1
-    cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.39.1" || exit 1
-    printf 'MERGE REQUIRED: %s/scripts/%s.py; new release beside it as .py.v3.39.1\n' "$AGENT_PATH" "$name"
+    [ -e "$AGENT_PATH/scripts/${name}.py.v3.40.0" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.40.0" || exit 1
+    printf 'MERGE REQUIRED: %s/scripts/%s.py; new release beside it as .py.v3.40.0\n' "$AGENT_PATH" "$name"
   fi
 done
+
+# 2a. Apply the other scripts and tests that the release added or changed in the member's template.
+git -C "$MEMBER_TEMPLATE" diff --name-only --diff-filter=AM "v${FROM_VERSION}" "v3.40.0" -- scripts tests \
+  > "$UPGRADE_REVIEW/release_files.txt" || exit 1
+while IFS= read -r payload; do
+  case "$payload" in scripts/wake_up.py|scripts/wind_down.py|scripts/health_check.py) continue ;; esac
+  mkdir -p "$AGENT_PATH/$(dirname "$payload")" "$UPGRADE_REVIEW/$(dirname "$payload")"
+  git -C "$MEMBER_TEMPLATE" show "v3.40.0:${payload}" > "$UPGRADE_REVIEW/${payload}.new" || exit 1
+  git -C "$MEMBER_TEMPLATE" show "v${FROM_VERSION}:${payload}" > "$UPGRADE_REVIEW/${payload}.from" 2>/dev/null || rm -f "$UPGRADE_REVIEW/${payload}.from"
+  if [ ! -e "$AGENT_PATH/$payload" ] || cmp -s "$UPGRADE_REVIEW/${payload}.from" "$AGENT_PATH/$payload"; then
+    cp "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/$payload" || exit 1
+    printf 'APPLIED: %s\n' "$payload"
+  elif ! cmp -s "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/$payload"; then
+    [ -e "$AGENT_PATH/${payload}.v3.40.0" ] || cp "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/${payload}.v3.40.0" || exit 1
+    printf 'MERGE REQUIRED: %s/%s; new release beside it as .v3.40.0\n' "$AGENT_PATH" "$payload"
+  fi
+done < "$UPGRADE_REVIEW/release_files.txt"
 
 # 3. Update version.json
 sed -i '' 's/"aget_version": "[^"]*"/"aget_version": "X.Y.Z"/' $AGENT_PATH/.aget/version.json
 
 # 4. Update AGENTS.md @aget-version
-sed -i '' 's/@aget-version: .*/@aget-version: X.Y.Z/' $AGENT_PATH/AGENTS.md
+sed -i '' 's/@aget-version: [0-9][0-9.]*/@aget-version: X.Y.Z/' $AGENT_PATH/AGENTS.md
 ```
 
-For this release, set `X.Y.Z` in the version edits to `3.39.1`. Also update the release version in `$AGENT_PATH/manifest.yaml` where the file carries one, and any carrier the receiver's own hooks demand, to `3.39.1`. Retain each comparison's output in `UPGRADE_REVIEW/<name>.diff` and the available from-version files in `UPGRADE_REVIEW` until the upgrade is verified. Resolve sidecars and run the member's own full suite as in Wave-0 step 1 before committing.
+For this release, set `X.Y.Z` in the version edits to `3.40.0`. Also update the release version in `$AGENT_PATH/manifest.yaml` where the file carries one, and any carrier the receiver's own hooks demand, to `3.40.0`. Retain each comparison's output in `UPGRADE_REVIEW/<name>.diff` and the available from-version files in `UPGRADE_REVIEW` until the upgrade is verified. Resolve sidecars and run the member's own full suite as in Wave-0 step 1 before committing.
 
 #### Gate 1.2: Skill Content Sync (Conservative Protocol)
 
@@ -1119,7 +1160,7 @@ done
 
 ```bash
 # Update all agent versions
-sed -i '' 's/version: v.*/version: vX.Y.Z/g' ~/.../FLEET_STATE.yaml
+sed -i '' 's/version: v[0-9][0-9.]*/version: vX.Y.Z/g' ~/.../FLEET_STATE.yaml
 
 # Update metadata
 sed -i '' 's/v3_migration_status:.*/v3_migration_status: complete/' ~/.../FLEET_STATE.yaml
@@ -1161,16 +1202,19 @@ FLEET_REGISTRY must be updated before declaring migration complete. This is a **
 # - .aget/fleet/FLEET_STATE.yaml (if consolidated)
 
 python3 -c "
-import json, yaml, datetime
-registry = yaml.safe_load(open('.aget/fleet/FLEET_REGISTRY.yaml'))
+import yaml
+path = '.aget/fleet/FLEET_REGISTRY.yaml'
+registry = yaml.safe_load(open(path))
 registry['last_migration'] = {
   'version': 'X.Y.Z',
   'date': '$(date +%Y-%m-%d)',
   'agent_count': 0,  # fill actual count
   'method': 'centralized'
 }
-print(yaml.dump(registry))
+text = yaml.safe_dump(registry, sort_keys=False, allow_unicode=True)
+open(path, 'w').write(text)
 "
+# The rewrite drops comments in the file. If yours has comments, read the change with git diff before you commit it.
 ```
 
 **V5.4.1: FLEET_REGISTRY records target version**
@@ -1229,26 +1273,18 @@ Rollback is triggered when any of the following conditions occur and cannot be r
 | Health check errors (not warnings) | >5% of fleet shows error | Rollback and investigate root cause |
 | gh auth failure (cloud agents) | Any agent cannot authenticate | Pause migration; resolve auth before continuing |
 
-**Rollback procedure** (per-agent):
+**Rollback procedure** (per-agent): revert the whole migration commit. Restoring single files leaves the others of the release in place under the old version label.
+
 ```bash
 AGENT_PATH=~/github/{agent-name}
+MIGRATION_COMMIT={commit}   # the migration commit named in the agent's receipt or migration record
 PRIOR_VERSION="X.Y.Z-1"
 
-# 1. Revert version.json
-sed -i '' "s/\"aget_version\": \"[^\"]*\"/\"aget_version\": \"$PRIOR_VERSION\"/" $AGENT_PATH/.aget/version.json
+# 1. Revert the commit (several migration commits: one revert each, newest first). An uncommitted upgrade is committed first, so nothing is lost.
+git -C "$AGENT_PATH" revert --no-edit "$MIGRATION_COMMIT"
 
-# 2. Revert AGENTS.md
-sed -i '' "s/@aget-version: .*/@aget-version: $PRIOR_VERSION/" $AGENT_PATH/AGENTS.md
-
-# 3. Restore prior scripts (from framework git history)
-FRAMEWORK_PATH=~/github/aget-framework/aget
-git -C $FRAMEWORK_PATH show "v$PRIOR_VERSION:scripts/wake_up.py" > $AGENT_PATH/scripts/wake_up.py
-git -C $FRAMEWORK_PATH show "v$PRIOR_VERSION:scripts/wind_down.py" > $AGENT_PATH/scripts/wind_down.py
-git -C $FRAMEWORK_PATH show "v$PRIOR_VERSION:scripts/health_check.py" > $AGENT_PATH/scripts/health_check.py
-
-# 4. Commit rollback
-git -C $AGENT_PATH add .aget/version.json AGENTS.md scripts/
-git -C $AGENT_PATH commit -m "rollback: Revert to AGET v$PRIOR_VERSION (migration issue)"
+# 2. The version line reads the prior version again
+grep "\"aget_version\": \"$PRIOR_VERSION\"" "$AGENT_PATH/.aget/version.json" && echo "PASS" || echo "FAIL"
 ```
 
 **Partial migration**: If > 50% of agents migrated successfully, do not roll back the successful cohort — document partial state in session log and continue remediation in next session.
@@ -1385,6 +1421,7 @@ validator that flags a bare `gh#N` in a heading, is **owed, not done**.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.12.0 | 2026-12-21 | B1 names the release's own tests and the member's declared security scan, which `prepare_launch.py` now puts in the launch packet and prompt (CAP-MIG-021); the F-6 extra-step text allows the named release tests. No permission rule changed. The by-hand routes (Wave-0 step 1 and Gate 1.1) also apply the other scripts and tests a release added or changed; before, they copied three session scripts only. The per-agent rollback reverts the whole migration commit. The registry step of Gate 5.4 saves its change; before, it only printed it. |
 | 1.11.0 | 2026-10-16 | Receiver adoption policy, defaults, skew limit and batch halt; new Part B step B7a. Supervisor policy extends default pin patterns for all checked members; identity, size and bounded regex checks remain stop signals. Scope evidence never authorizes launch: B4/B5 require separate typed launch prompts, recorder and gate share the scope predicate, and B6 documents history verification and wording limits. Includes the unpublished intermediate scope-separation work. Setup requires PyYAML and pytest in the session interpreter; smoke checks run in a separate receiver session after B8 returns, with pushing disabled, then B8a tests the chosen commit; session records use the documented extra-commit or allow-dirty route through B9/B10. B0/B12 write a separate batch ledger report. |
 | 1.10.8 | 2026-10-06 | Records the second outcome test (FAIL on P3/P6, R59 accepted limits); the post-10-02 null-receipt and parallel-environment fixes; packet-relative external run roots; the hooks workaround; V0.2 expands the home path; Round 2 release executable-bit placement and exact extra-step rendering/refusal. Round 2 code changes have unit-test coverage and have not had another outcome run. |
 | 1.10.7 | 2026-10-02 | **Steps brought in line with the kit's design pass** (four rules applied at every site of their class: containment, result binding, instruction fidelity, all-or-nothing apply; unit-tested at preparation; the 2026-10-06 second outcome run later exercised the worker path and returned FAIL, accepted as R59 named limits): B1 names the packet root outside every repository, its sealed stage and the per-member baseline folders; B2 says every member is rehearsed even when one is refused, and routes a refused member to a drop or to the principal's line in that receiver's own session, never a hook installed by the kit; B3 names a member B2 rehearsed to PASS, the run record each result now carries, and the rehearsal's baseline inside its copy; B4 adds the current-run test and refuses a re-list that blocks a B3 member; B7 lists the result values, the rollback and the HEAD comparison; B8 names after-run checks H and G, and what G reads; B7 states the exclusive-mutation condition for every step that writes into a member; B2 refuses a copy in which a symbolic link leads outside the run's folder and admits a hook linked into the member's own tree; B10 the verdict binding and the receipt terminal; B11 `attempt` and `receipt_path`; B12 RECEIPT-NOT-SUCCESS. Also recorded under 1.10.7: the release note keeps the kit's stated limits in one section ("What the kit guarantees, and its stated limits"), which B7 cites and which ends with what reads INCONCLUSIVE because the kit cannot prove it; B8 says a member's session places its release files with the packet's sealed placer, never with `cp -f`; B2 refuses a copy whose git configuration holds an `onbranch:` or `hasconfig:` include, or an include of a file inside the repository; B2 and B3 say `--scratch` is a work root that the tools refuse inside any git repository and where it is, holds or lies inside a member, a declared sibling's source folder or the framework root, in which each run makes a fresh run folder and removes nothing; B6 says only the launch check binds the batch's name alone, and B9 and B10 that a push line is recorded with `--packet` for one packet file and that a commit it names must be passed as `--extra-commit`; B8a says the pre-push hook is placed in the clone as a regular file, that one resolving outside the member reads INCONCLUSIVE, and that the `core.excludesFile` file and git's default ignore file are compared. |

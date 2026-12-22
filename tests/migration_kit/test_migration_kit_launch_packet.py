@@ -2106,7 +2106,10 @@ def test_d2_r3_the_launch_recomputes_the_session_rules_and_refuses_a_packet_that
 
 
 # R55: the outcome test's producer/reader join and run-local cache defaults.
-def r55_sop_packet(tmp_path, monkeypatch, packet_override=True):
+R55_SPEC = "mandatory_changes: [{id: M-1, source_tests: [tests/test_new.py]}]\n"
+
+
+def r55_sop_packet(tmp_path, monkeypatch, packet_override=True, release_spec=R55_SPEC):
     import os
     import subprocess
     import sys
@@ -2127,6 +2130,8 @@ def r55_sop_packet(tmp_path, monkeypatch, packet_override=True):
     monkeypatch.setattr(pl.L, "members", lambda: [("r55-aget", str(member))])
     monkeypatch.setattr(pl.L, "usable_template", lambda *a: ("template-worker-aget", "test fixture"))
     monkeypatch.setattr(pl.L.W.V, "framework_root", lambda: str(tmp_path / "framework"))
+    core = git_repo(tmp_path / "framework" / "aget", {f"DEPLOYMENT_SPEC_{pl.R.TO_TAG}.yaml": release_spec})
+    core("tag", pl.R.TO_TAG)
     # Only payload discovery is stubbed. The B1 CLI builds prompts, rules, settings and sealed stage itself.
     # C9 checks the release tree before staging as well as in plan_receiver.
     monkeypatch.setattr(pl.L, "payload_expectations", lambda *a: {})

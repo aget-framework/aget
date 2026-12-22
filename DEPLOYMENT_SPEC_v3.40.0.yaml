@@ -1,0 +1,169 @@
+# v3.40.0 deployment specification. It does not name its own commit: read the peeled commit of tag v3.40.0.
+version: 3.40.0
+spec_version: 1.0.0
+created: '2026-12-21'
+status: released
+supersedes: DEPLOYMENT_SPEC_v3.39.1.yaml
+breaking_release: false
+source_ref: v3.40.0
+rollback_ref: v3.39.1
+release_notes: release-notes/v3.40.0.md
+release_handoff: handoffs/RELEASE_HANDOFF_v3.40.0.md
+remote_migration: handoffs/REMOTE_MIGRATION_MESSAGE_v3.40.0.md
+corrections: handoffs/CORRECTIONS_v3.40.0.md
+payload_manifest: none
+publication_boundary: Prepared content is not publication, installation or acceptance evidence. Record the annotated tag and peeled commit before consuming.
+publication_state_note: 'Publication is evidenced by the annotated tag v3.40.0 and the GitHub Release object, and this field agrees with them. Candidate record date 2026-12-22; publication date is recorded on the GitHub Release object. Read the peeled commit of the tag with: git rev-parse v3.40.0^{commit} (a file inside the tagged commit cannot name it). The corrections record named in the corrections field is a post-tag artifact on main; its absence means none has been filed.'
+supported_from_versions:
+  - from: 3.39.1
+    hops: 1
+    note: One kit run with from 3.39.1, to 3.40.0.
+mandatory_changes:
+  - id: M-3.40-1
+    description: >-
+      scripts/fleet_scope.py marks its MD5 file fingerprint usedforsecurity=False, so Bandit rule B324 no longer
+      reports it; the fingerprint value is unchanged. All 13 templates ship the same bytes. The core copy differs and
+      was fixed in v3.39.1.
+    surfaces: [templates]
+    blocking: true
+    paths:
+      - scripts/fleet_scope.py
+    payload_sha256:
+      scripts/fleet_scope.py: 12eed29716fe01867fb238e9b3cd1712f776648cd2d58e42f132be8e8b7cae1c
+    source_tests:
+      - tests/test_fleet_scope_weak_hash_b324.py
+    detection: >-
+      python3 -c "import hashlib,os,sys;bad=[p for p,d in [('scripts/fleet_scope.py','12eed29716fe01867fb238e9b3cd1712f776648cd2d58e42f132be8e8b7cae1c')] if not os.path.isfile(p) or hashlib.sha256(open(p,'rb').read()).hexdigest()!=d];print('MISMATCH: '+', '.join(bad) if bad else 'OK');sys.exit(1 if bad else 0)"
+    detection_scope: >-
+      Compares the file with the digest above. A copy the member changed is kept, and the member merges the
+      release's lines into it. A correct merge still reads MISMATCH and exits 1 here, because it keeps the member's
+      own lines. For a merged copy, the result that counts is the row's source_tests passing against it.
+  - id: M-3.40-2
+    description: >-
+      scripts/sync_checker.py marks its two MD5 file fingerprints usedforsecurity=False. Five templates have this file
+      and ship the same bytes.
+    tagged_origins: [template-advisor-aget, template-consultant-aget, template-developer-aget, template-spec-engineer-aget, template-worker-aget]
+    distribution_point: scripts/sync_checker.py
+    blocking: true
+    paths:
+      - scripts/sync_checker.py
+    payload_sha256:
+      scripts/sync_checker.py: 5591a06aa48e7a5d7b77001f1b694ac49262cb4106f4a974323cd530a344085f
+    source_tests:
+      - tests/test_sync_checker_weak_hash_b324.py
+    detection: >-
+      python3 -c "import hashlib,os,sys;bad=[p for p,d in [('scripts/sync_checker.py','5591a06aa48e7a5d7b77001f1b694ac49262cb4106f4a974323cd530a344085f')] if not os.path.isfile(p) or hashlib.sha256(open(p,'rb').read()).hexdigest()!=d];print('MISMATCH: '+', '.join(bad) if bad else 'OK');sys.exit(1 if bad else 0)"
+    detection_scope: >-
+      Members of the five named templates only. As in M-3.40-1, a correct merge still reads MISMATCH and exits 1 here;
+      for a merged copy, the result that counts is the row's source_tests passing against it.
+  - id: M-3.40-3
+    description: >-
+      scripts/friction_weekly_report_ext.py renders one friction review as a dated page with a line for the principal's
+      choice. An incomplete review renders as incomplete, with a provisional order. The core and the supervisor template
+      ship the same bytes, and the supervisor template's sops/SOP_fleet_coordination.md says how to run it.
+    tagged_origins: [aget, template-supervisor-aget]
+    distribution_point: scripts/friction_weekly_report_ext.py
+    blocking: false
+    paths:
+      - scripts/friction_weekly_report_ext.py
+    payload_sha256:
+      scripts/friction_weekly_report_ext.py: 13df15bc212327cff3d857ecaa090d962e3b25a5fac0c44485367f0d95e868ff
+    source_tests:
+      - tests/test_friction_weekly_report_ext.py
+    detection: >-
+      python3 -c "import hashlib,os,sys;bad=[p for p,d in [('scripts/friction_weekly_report_ext.py','13df15bc212327cff3d857ecaa090d962e3b25a5fac0c44485367f0d95e868ff')] if not os.path.isfile(p) or hashlib.sha256(open(p,'rb').read()).hexdigest()!=d];print('MISMATCH: '+', '.join(bad) if bad else 'OK');sys.exit(1 if bad else 0)"
+    detection_scope: Supervisors only. It shows that the file is there, not that a page was made or used.
+  - id: M-3.40-4
+    description: >-
+      The migration kit's launch packet names the release's own tests that each member holds, one pytest command each,
+      and shows the security scan the member's own CI declares without running it. A supervisor copies the whole
+      scripts/migration_kit/ folder from the core at the tag; it is not a template payload.
+    surfaces: [core]
+    blocking: true
+    paths:
+      - scripts/migration_kit/prepare_launch.py
+      - scripts/migration_kit/release_checks_declared.py
+      - scripts/migration_kit/member_scan_declared.py
+    payload_sha256:
+      scripts/migration_kit/prepare_launch.py: 427bcdac5f32629976dbf65da8d90b2b2880bfde538bbe799fe77bfd312be2a9
+      scripts/migration_kit/release_checks_declared.py: c88bb89c36f894a088588dbe55e9cbc2635c25bf4969fca1bbf6181979676888
+      scripts/migration_kit/member_scan_declared.py: 1ae08111878c0c6f7daf5ba8886b47bc234a9f87f73680f143bf1ce3997b60d8
+    core_tests:
+      - tests/migration_kit/test_migration_kit_release_tests_in_packet.py
+      - tests/migration_kit/test_migration_kit_release_checks_declared.py
+      - tests/migration_kit/test_migration_kit_member_scan_declared.py
+    detection: >-
+      python3 -c "import hashlib,os,sys;bad=[p for p,d in [('scripts/migration_kit/prepare_launch.py','427bcdac5f32629976dbf65da8d90b2b2880bfde538bbe799fe77bfd312be2a9'),('scripts/migration_kit/release_checks_declared.py','c88bb89c36f894a088588dbe55e9cbc2635c25bf4969fca1bbf6181979676888'),('scripts/migration_kit/member_scan_declared.py','1ae08111878c0c6f7daf5ba8886b47bc234a9f87f73680f143bf1ce3997b60d8')] if not os.path.isfile(p) or hashlib.sha256(open(p,'rb').read()).hexdigest()!=d];print('MISMATCH: '+', '.join(bad) if bad else 'OK');sys.exit(1 if bad else 0)"
+    detection_scope: >-
+      Supervisors that run the kit. The three core_tests run in the core repository and are not copied with the kit, so a
+      launch packet does not list them.
+  - id: M-3.40-5
+    description: >-
+      Core documents: CONTRIBUTING.md asks for a Developer Certificate of Origin 1.1 sign-off on every commit in a pull
+      request; specs/AGET_SECURITY_SPEC.md 1.2.0 adds CAP-SEC-009; specs/AGET_MIGRATION_SPEC.md 1.8.0 adds CAP-MIG-021.
+    surfaces: [core]
+    blocking: false
+    paths:
+      - CONTRIBUTING.md
+      - specs/AGET_SECURITY_SPEC.md
+      - specs/AGET_MIGRATION_SPEC.md
+    payload_sha256:
+      CONTRIBUTING.md: 9bfdf3381ccbeeb6ac22c5313444dc56c44f33944ddebd7b1ac5eaf23cb2d269
+      specs/AGET_SECURITY_SPEC.md: 6fadad4554f1e5d05e64230aff86fa91f7c5a9a851f9fa38682361fb86db1214
+      specs/AGET_MIGRATION_SPEC.md: a4707819db8755c01a09e64771c2a301a13f311908a6e5aa036dc16877c79eee
+    core_tests:
+      - tests/test_contributing_dco_signoff.py
+    detection: >-
+      python3 -c "import hashlib,os,sys;bad=[p for p,d in [('CONTRIBUTING.md','9bfdf3381ccbeeb6ac22c5313444dc56c44f33944ddebd7b1ac5eaf23cb2d269'),('specs/AGET_SECURITY_SPEC.md','6fadad4554f1e5d05e64230aff86fa91f7c5a9a851f9fa38682361fb86db1214'),('specs/AGET_MIGRATION_SPEC.md','a4707819db8755c01a09e64771c2a301a13f311908a6e5aa036dc16877c79eee')] if not os.path.isfile(p) or hashlib.sha256(open(p,'rb').read()).hexdigest()!=d];print('MISMATCH: '+', '.join(bad) if bad else 'OK');sys.exit(1 if bad else 0)"
+    detection_scope: Text only, in the core repository. No automated check enforces the sign-off yet.
+hygiene_changes:
+  - path: CHANGELOG.md
+    change: '[3.40.0] - 2026-12-22 entry in the core and in each template.'
+  - path: docs/VERSION_HISTORY.md
+    change: v3.40.0 entry and the current-version pointer.
+  - path: README.md
+    change: 'Version heading and release links advanced to v3.40.0.'
+  - path: sops/SOP_fleet_migration.md
+    change: 'Version 1.12.0: step B1 describes the new packet content; release-specific lines advanced from 3.39.1 to 3.40.0.'
+removals: []
+behaviour_changes:
+  - id: K-1
+    audience: Supervisors that run the migration kit
+    change: >-
+      prepare_launch.py stops, and makes no packet, when the target release's deployment specification is malformed. A
+      release test that fails, or cannot run, keeps the upgrade from being recorded as ACCEPTED or BEHAVIOUR_VERIFIED.
+    disclosed_in: [release-notes/v3.40.0.md, handoffs/RELEASE_HANDOFF_v3.40.0.md, CHANGELOG.md]
+    status: disclosed
+receiver_acceptance:
+  ownership: Receiver-authored and receiver-revision verified; commissioning owned by receiving manager.
+  returned: Acknowledged transmission plus verification at receiver source revision.
+  behaviour_verified: Credited capability and exercised rejection path pass; no blocking delivery defect.
+  producer_written: Never counts as receiver acceptance.
+  terminals: [ACCEPTED, BEHAVIOUR_VERIFIED, REJECTED, CANNOT-RUN]
+deployment_requirements:
+  python: '3.10+'
+  kit_python: '3.12+ (on 3.10 and 3.11 the kit test witness reads INCONCLUSIVE)'
+  kit_dependencies: scripts/migration_kit/requirements.txt
+  kit_installation: Copy the whole folder from the pinned core tree into the supervisor; not a template payload. Changed in this release.
+  local_extensions: Preserve receiver-owned instructions and merge approved changes.
+  migration_target: Set actual source version (3.39.1) and target 3.40.0; no default release is supplied.
+known_limitations:
+  - The detection commands know only the release's exact bytes. A tool that runs them as written stops on a correctly merged script; read the row's source_tests instead.
+  - The migration shows a member's declared security scan and does not run it, so a failing scan can still surface in the member's own CI.
+  - The scan reader recognises a named set of scanners by the text of workflow files; a scan started another way reads as no scan declared.
+  - Bandit still reports shell calls (B602, B605) in some template scripts and in the core's scripts/check_actuator_census.py.
+  - An upgrade from a version before v3.39.1 in one hop was not tested.
+  - No real member was upgraded with this version of the kit before the release.
+  - The v3.39.1 known limitations of the friction capture hook (DEPLOYMENT_SPEC_v3.39.1.yaml) carry forward.
+verification:
+  core_inventory: python3 scripts/check_tag_payload_coherence.py --version 3.40.0 --pre-tag
+  citations: python3 scripts/validate_release_citation_resolution.py release-notes/v3.40.0.md --public-root .
+  suite: python3 -m pytest -p no:cacheprovider tests -q
+  template_payloads: >-
+    python3 verification/validate_release_gate.py 3.40.0 --payload-only --framework-path <framework-root>
+  evidence: Record actual command output separately; no final-commit test result is asserted by this file.
+to_confirm:
+  - Public annotated tag and peeled commit, Release object, template tags and hosted CI.
+  - Live receiver acceptance and fleet close-out.
+rollback: >-
+  Revert committed changes without rewriting shared history, or stay on v3.39.1; a defect in v3.40.0 is fixed forward with a patch.
