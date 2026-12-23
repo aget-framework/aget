@@ -21,7 +21,8 @@ For each receiver:
     command;
   - DERIVES the import closure: every file the installed .py files import or name (quoted paths, joined path segments
     such as REPO / "tests" / "fixtures" / "x.json", and imports) that exists at the release but is not in the payload
-    (batch 1 omitted tests/fixtures/l980_session_2026_05_21_action_batch.json). Never hand-listed;
+    (batch 1 omitted tests/fixtures/l980_session_2026_05_21_action_batch.json). Never hand-listed; a path that a file
+    in NAMES_ONLY holds only as a name is recorded as named, not installed (v3.40.1);
   - stages the release bytes and documents in one folder under the packet base (the tool does not make
     the folder read-only and does not check that git ignores it; the settings files and, later, launch_batch.py's
     baselines are written there too);
@@ -117,6 +118,20 @@ SEGMENT = re.compile(r"['\"]([\w.-]+)['\"]")
 IMPORT = re.compile(r"^\s*(?:import|from)\s+([A-Za-z_]\w*)", re.M)
 PIN = re.compile(r"^((?:-\s+)?uses:\s+[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@(v?\d+(?:\.\d+)*)$")
 NEVER_CLOSURE = set(W.VERSION_FILES) | {"CLAUDE.md"}
+# Names, not needs (v3.40.1). Some shipped files hold a path only as a name: `scripts/sync_checker.py` compares three
+# session patterns with copies in a sibling `aget-cli-agent-template` folder, and its test builds its own folders in a
+# temporary directory, with copies of two of the three and the third left absent on purpose. The closure reads a quoted
+# path as a dependency, so it gave a member that lacked them `patterns/session/wake.py`, `wind_down.py`, `sign_off.py`
+# and, through `wind_down.py`, `scripts/check_compatibility.py`, with the reason "a shipped test needs it". The release's
+# own tests pass without them. A path listed here is recorded as named and not installed for these referrers only; any
+# other file that names one of them by a quoted or joined path still brings it in. A dotted import
+# (`from patterns.session.wake import X`) is not followed by IMPORT, which reads only the first name (`patterns`); that
+# gap is as in v3.40.0 and is not changed here. A member's own copy of one of the three is no longer compared with the
+# release or listed for merge when only these two files name it.
+SESSION_PATTERN_NAMES = frozenset({"patterns/session/wake.py", "patterns/session/wind_down.py",
+                                   "patterns/session/sign_off.py"})
+NAMES_ONLY = {"scripts/sync_checker.py": SESSION_PATTERN_NAMES,
+              "tests/test_sync_checker_weak_hash_b324.py": SESSION_PATTERN_NAMES}
 
 
 def pin(repo):
@@ -180,10 +195,11 @@ def references(path, text):
     return {os.path.normpath(c) for c in out if not c.startswith("/") and ".." not in c}
 
 
-def closure(payload, tpl_repo, core):
-    """{path: source repo} for files the payload's .py files need, present at the release, absent from the payload.
-    Transitive over .py files it adds."""
-    found, queue = {}, [p for p in payload if p.endswith(".py")]
+def walk(payload, tpl_repo, core):
+    """(found, named): `found` is {path: source repo} for files the payload's .py files need, present at the release,
+    absent from the payload, transitive over the .py files it adds. `named` is the same shape for a path that a file
+    in NAMES_ONLY holds only as a name: it is not followed, so nothing it imports is followed either."""
+    found, named, queue = {}, {}, [p for p in payload if p.endswith(".py")]
     seen = set(queue)
     while queue:
         path = queue.pop()
@@ -197,11 +213,25 @@ def closure(payload, tpl_repo, core):
             crepo = source_repo(cand, tpl_repo, core)
             if P.tag_bytes(crepo, R.TO_TAG, cand) is None:
                 continue
+            if cand in NAMES_ONLY.get(path, ()):
+                named[cand] = crepo
+                continue
             found[cand] = crepo
             if cand.endswith(".py") and cand not in seen:
                 seen.add(cand)
                 queue.append(cand)
-    return found
+    return found, {p: r for p, r in named.items() if p not in found}
+
+
+def closure(payload, tpl_repo, core):
+    """{path: source repo} for files the payload's .py files need, present at the release, absent from the payload.
+    Transitive over .py files it adds."""
+    return walk(payload, tpl_repo, core)[0]
+
+
+def closure_named(payload, tpl_repo, core):
+    """{path: source repo} for files a NAMES_ONLY file names, that nothing else in the closure needs."""
+    return walk(payload, tpl_repo, core)[1]
 
 
 def superseded_occurrences(old, current, new, upstream_lines, exclude=()):
@@ -680,6 +710,9 @@ def plan_receiver(name, loc, repair=False, merged=()):
         item = classify_path(loc, path, src, tpl_repo, why="import closure")
         item["closure"] = True
         items.append(item)
+    if NAMES_ONLY.keys() & payload:     # a payload that holds a NAMES_ONLY file is the case this guard looks for
+        named_only += sorted(p for p in closure_named(payload, tpl_repo, core)
+                             if p not in {i["path"] for i in items} and p not in exp)   # named, never installed (v3.40.1)
     if repair:
         for n, i in enumerate(items):
             # R3 (S-229, S-241): a phase-1 hold becomes `merged` only if it has authored lines (judged by their
