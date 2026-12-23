@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.40.1** (2026-12-23) — Patch; verify publication via the annotated tag and GitHub Release object
+
+Two fixes: the supervisor and spec-engineer templates' README identity step shows the domain their own tests accept; an upgrade no longer adds three session patterns and a compatibility checker that the release does not list to a member that lacks them. See `release-notes/v3.40.1.md`.
+
 **v3.40.0** (2026-12-22) — Release record; verify publication via the annotated tag and GitHub Release object
 
 Hardening: an upgrade runs the release's own tests in each member and shows the security scan the member declares; the templates' MD5 file fingerprints are marked as non-security; supervisors get a weekly friction page with a line for the principal's choice; contributors sign off their commits. See `release-notes/v3.40.0.md`.

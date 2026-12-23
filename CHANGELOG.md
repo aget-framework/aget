@@ -11,11 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.40.0**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.40.1**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.40.1] - 2026-12-23
+
+Previous release: v3.40.0. Supported routes: v3.39.1 to v3.40.1 and v3.40.0 to v3.40.1, each in one kit run.
+
+### Fixed
+
+- **Migration kit** (`scripts/migration_kit/prepare_launch.py`, sha256 `8e5970c9df5ca21625691a2d94ceddc9ae5b479abc7dc254cd4daca9bef5d7f5`): an upgrade no longer adds four files that the release does not list to a member that lacks them (`patterns/session/wake.py`, `patterns/session/wind_down.py`, `patterns/session/sign_off.py` and `check_compatibility.py` from the `scripts` folder). Two shipped files, `sync_checker.py` (in the `scripts` folder of five templates) and its test, only name the first three; the import closure read those names as dependencies and gave the reason "a shipped test needs it". They are now recorded as named and not installed. A file that names one of the four by a quoted or joined path still brings it in; a dotted import such as `from patterns.session.wake import X` is not followed, as in v3.40.0. A member's own copy of any of the four files is no longer compared with the release or listed for merge when nothing but `sync_checker.py` or its test leads to it.
+- **Supervisor and spec-engineer templates**: the Quick Start step "Configure identity" told a new user to set `"domain": "your-domain"`, which each template's own identity test rejects. The step now shows the accepted value (`supervision`, `specification-engineering`). The supervisor template's `CUSTOMIZATION_GUIDE.md` line offering `"coordination"` is corrected the same way.
+
+No breaking change. For details see [release-notes/v3.40.1.md](release-notes/v3.40.1.md).
 
 ## [3.40.0] - 2026-12-22
 

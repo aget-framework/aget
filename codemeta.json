@@ -7,10 +7,10 @@
   "license": "https://spdx.org/licenses/Apache-2.0",
   "codeRepository": "https://github.com/aget-framework/aget",
   "issueTracker": "https://github.com/aget-framework/aget/issues",
-  "version": "3.40.0",
+  "version": "3.40.1",
   "dateCreated": "2025-11-21",
-  "dateModified": "2026-12-22",
-  "datePublished": "2026-12-22",
+  "dateModified": "2026-12-23",
+  "datePublished": "2026-12-23",
   "programmingLanguage": [
     "Python",
     "YAML",
