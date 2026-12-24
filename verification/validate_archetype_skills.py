@@ -239,6 +239,10 @@ def agent_skill_defects(agent_path: Path) -> list:
     skills_dir = agent_path / ".claude" / "skills"
     if not skills_dir.is_dir():
         return defects
+    try:
+        import yaml
+    except ImportError as exc:  # says nothing about the skills
+        raise ModuleNotFoundError("PyYAML is not installed: python3 -m pip install pyyaml") from exc
     for skill in sorted(q for q in skills_dir.iterdir() if q.is_dir()):
         f = skill / "SKILL.md"
         if not f.is_file():
@@ -253,7 +257,6 @@ def agent_skill_defects(agent_path: Path) -> list:
             defects.append({"path": rel, "skill": skill.name, "defect": "frontmatter-unterminated"})
             continue
         try:
-            import yaml
             meta = yaml.safe_load(parts[1])
         except Exception as exc:
             defects.append({"path": rel, "skill": skill.name,
@@ -328,7 +331,11 @@ def main() -> int:
         return 2
 
     if args.descriptions:
-        defects = skill_description_defects(root)
+        try:
+            defects = skill_description_defects(root)
+        except ModuleNotFoundError as exc:
+            print(json.dumps({"error": str(exc)}) if args.json else f"ERROR: {exc}", file=sys.stderr)
+            return 2
         payload = {"check": "skill_description_conformance",
                    "defects": defects, "defect_count": len(defects)}
         if args.json:

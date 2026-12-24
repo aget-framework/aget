@@ -61,12 +61,12 @@ Fleet migration proceeds in three sequential waves. Each wave SHALL complete bef
 
 ### Wave-0 Supervisor Self-Upgrade
 
-After seeding and before starting the pilots, complete these steps from the supervisor's own repository. Wave 0 runs after publication: the release tag (`v<release-version>`, for this release `v3.40.1`) must exist in the core framework and supervisor-template clones. Keep those clones at their verified release-tag commits. **Phase 0.5: Remote Supervisor Pre-Flight** establishes framework clone freshness only; **V0.5.3: Framework Version Verification** reads the framework clone, not the supervisor.
+After seeding and before starting the pilots, complete these steps from the supervisor's own repository. Wave 0 runs after publication: the release tag (`v<release-version>`, for this release `v3.40.2`) must exist in the core framework and supervisor-template clones. Keep those clones at their verified release-tag commits. **Phase 0.5: Remote Supervisor Pre-Flight** establishes framework clone freshness only; **V0.5.3: Framework Version Verification** reads the framework clone, not the supervisor.
 
 1. **Apply the release payload, preserving local script changes.** Before changing `aget_version`, read the supervisor's current value as `<from-version>`. For each of `scripts/wake_up.py`, `scripts/wind_down.py` and `scripts/health_check.py`, compare its current copy with the supervisor template's copy at `v<from-version>`, not with the new release. Use the verified supervisor-template tags; a missing from-version tag requires a merge review without a baseline. From the supervisor root, adjust `SUPERVISOR_TEMPLATE` to the local clone and run:
 
    ```bash
-   RELEASE_VERSION=3.40.1
+   RELEASE_VERSION=3.40.2
    SUPERVISOR_TEMPLATE=~/github/aget-framework/template-supervisor-aget
    FROM_VERSION=$(python3 -c "import json;print(json.load(open('.aget/version.json'))['aget_version'])") || exit 1
    # FROM_VERSION is <from-version>, captured before updating the version carriers.
@@ -866,7 +866,7 @@ Post-rollout, remember: **version-pass ≠ health-pass** — run the *full* `hea
 
 For each pilot agent:
 
-The kit route (Part B) is the supported path for v3.40.1 batches. When migrating a pilot by hand, step 2's copies apply only to a script that is absent or unchanged from the template copy at the member's from-version. Set `MEMBER_TEMPLATE` to the member's own template clone; its `v3.40.1` tag must exist after publication. For a changed script or a missing from-version tag, follow the same compare / keep / merge / suite procedure as **Wave-0 Supervisor Self-Upgrade**, step 1.
+The kit route (Part B) is the supported path for v3.40.2 batches. When migrating a pilot by hand, step 2's copies apply only to a script that is absent or unchanged from the template copy at the member's from-version. Set `MEMBER_TEMPLATE` to the member's own template clone; its `v3.40.2` tag must exist after publication. For a changed script or a missing from-version tag, follow the same compare / keep / merge / suite procedure as **Wave-0 Supervisor Self-Upgrade**, step 1.
 
 ```bash
 AGENT_PATH=~/github/{agent-name}
@@ -877,17 +877,17 @@ mkdir -p $AGENT_PATH/scripts
 # 2. Copy only scripts absent or unchanged from the member's from-version template; otherwise follow Wave-0 Supervisor Self-Upgrade step 1 (compare / keep / merge / suite).
 MEMBER_TEMPLATE=~/github/aget-framework/template-{archetype}-aget
 FROM_VERSION=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['aget_version'])" "$AGENT_PATH/.aget/version.json") || exit 1
-UPGRADE_REVIEW=$(mktemp -d "${TMPDIR:-/tmp}/pilot-v3.40.1.XXXXXX") || exit 1
+UPGRADE_REVIEW=$(mktemp -d "${TMPDIR:-/tmp}/pilot-v3.40.2.XXXXXX") || exit 1
 for name in wake_up wind_down health_check; do
   [ ! -d "$AGENT_PATH/scripts/${name}.py" ] || exit 1
-  git -C "$MEMBER_TEMPLATE" show "v3.40.1:scripts/${name}.py" \
+  git -C "$MEMBER_TEMPLATE" show "v3.40.2:scripts/${name}.py" \
     > "$UPGRADE_REVIEW/${name}.new.py" || exit 1
   if git -C "$MEMBER_TEMPLATE" rev-parse --verify "refs/tags/v${FROM_VERSION}^{commit}" >/dev/null 2>&1; then
     git -C "$MEMBER_TEMPLATE" show "v${FROM_VERSION}:scripts/${name}.py" \
       > "$UPGRADE_REVIEW/${name}.from.py" || exit 1
   else
-    [ -e "$AGENT_PATH/scripts/${name}.py.v3.40.1" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.40.1" || exit 1
-    printf 'MERGE REQUIRED: %s/scripts/%s.py; no from-version tag v%s; new release beside it as .py.v3.40.1\n' "$AGENT_PATH" "$name" "$FROM_VERSION"
+    [ -e "$AGENT_PATH/scripts/${name}.py.v3.40.2" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.40.2" || exit 1
+    printf 'MERGE REQUIRED: %s/scripts/%s.py; no from-version tag v%s; new release beside it as .py.v3.40.2\n' "$AGENT_PATH" "$name" "$FROM_VERSION"
     continue
   fi
   if [ ! -e "$AGENT_PATH/scripts/${name}.py" ]; then
@@ -898,25 +898,25 @@ for name in wake_up wind_down health_check; do
     diff_status=$?
     [ "$diff_status" -eq 1 ] || exit "$diff_status"
     cat "$UPGRADE_REVIEW/${name}.diff" || exit 1
-    [ -e "$AGENT_PATH/scripts/${name}.py.v3.40.1" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.40.1" || exit 1
-    printf 'MERGE REQUIRED: %s/scripts/%s.py; new release beside it as .py.v3.40.1\n' "$AGENT_PATH" "$name"
+    [ -e "$AGENT_PATH/scripts/${name}.py.v3.40.2" ] || cp "$UPGRADE_REVIEW/${name}.new.py" "$AGENT_PATH/scripts/${name}.py.v3.40.2" || exit 1
+    printf 'MERGE REQUIRED: %s/scripts/%s.py; new release beside it as .py.v3.40.2\n' "$AGENT_PATH" "$name"
   fi
 done
 
 # 2a. Apply the other scripts and tests that the release added or changed in the member's template.
-git -C "$MEMBER_TEMPLATE" diff --name-only --diff-filter=AM "v${FROM_VERSION}" "v3.40.1" -- scripts tests \
+git -C "$MEMBER_TEMPLATE" diff --name-only --diff-filter=AM "v${FROM_VERSION}" "v3.40.2" -- scripts tests \
   > "$UPGRADE_REVIEW/release_files.txt" || exit 1
 while IFS= read -r payload; do
   case "$payload" in scripts/wake_up.py|scripts/wind_down.py|scripts/health_check.py) continue ;; esac
   mkdir -p "$AGENT_PATH/$(dirname "$payload")" "$UPGRADE_REVIEW/$(dirname "$payload")"
-  git -C "$MEMBER_TEMPLATE" show "v3.40.1:${payload}" > "$UPGRADE_REVIEW/${payload}.new" || exit 1
+  git -C "$MEMBER_TEMPLATE" show "v3.40.2:${payload}" > "$UPGRADE_REVIEW/${payload}.new" || exit 1
   git -C "$MEMBER_TEMPLATE" show "v${FROM_VERSION}:${payload}" > "$UPGRADE_REVIEW/${payload}.from" 2>/dev/null || rm -f "$UPGRADE_REVIEW/${payload}.from"
   if [ ! -e "$AGENT_PATH/$payload" ] || cmp -s "$UPGRADE_REVIEW/${payload}.from" "$AGENT_PATH/$payload"; then
     cp "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/$payload" || exit 1
     printf 'APPLIED: %s\n' "$payload"
   elif ! cmp -s "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/$payload"; then
-    [ -e "$AGENT_PATH/${payload}.v3.40.1" ] || cp "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/${payload}.v3.40.1" || exit 1
-    printf 'MERGE REQUIRED: %s/%s; new release beside it as .v3.40.1\n' "$AGENT_PATH" "$payload"
+    [ -e "$AGENT_PATH/${payload}.v3.40.2" ] || cp "$UPGRADE_REVIEW/${payload}.new" "$AGENT_PATH/${payload}.v3.40.2" || exit 1
+    printf 'MERGE REQUIRED: %s/%s; new release beside it as .v3.40.2\n' "$AGENT_PATH" "$payload"
   fi
 done < "$UPGRADE_REVIEW/release_files.txt"
 
@@ -927,7 +927,7 @@ sed -i '' 's/"aget_version": "[^"]*"/"aget_version": "X.Y.Z"/' $AGENT_PATH/.aget
 sed -i '' 's/@aget-version: [0-9][0-9.]*/@aget-version: X.Y.Z/' $AGENT_PATH/AGENTS.md
 ```
 
-For this release, set `X.Y.Z` in the version edits to `3.40.1`. Also update the release version in `$AGENT_PATH/manifest.yaml` where the file carries one, and any carrier the receiver's own hooks demand, to `3.40.1`. Retain each comparison's output in `UPGRADE_REVIEW/<name>.diff` and the available from-version files in `UPGRADE_REVIEW` until the upgrade is verified. Resolve sidecars and run the member's own full suite as in Wave-0 step 1 before committing.
+For this release, set `X.Y.Z` in the version edits to `3.40.2`. Also update the release version in `$AGENT_PATH/manifest.yaml` where the file carries one, and any carrier the receiver's own hooks demand, to `3.40.2`. Retain each comparison's output in `UPGRADE_REVIEW/<name>.diff` and the available from-version files in `UPGRADE_REVIEW` until the upgrade is verified. Resolve sidecars and run the member's own full suite as in Wave-0 step 1 before committing.
 
 #### Gate 1.2: Skill Content Sync (Conservative Protocol)
 
@@ -1012,8 +1012,11 @@ python3 $AGENT_PATH/scripts/health_check.py --json --dir $AGENT_PATH | jq -r '.s
 
 #### Gate 1.4: Pilot Commit
 
+Look at the list before you add anything: keys and private files stay out. Add only files this migration changed.
+
 ```bash
-git -C $AGENT_PATH add -A
+git -C $AGENT_PATH status --short
+git -C $AGENT_PATH add <file> <file>
 git -C $AGENT_PATH commit -m "feat: Migrate to AGET vX.Y.Z
 
 - Deploy session scripts (wake_up.py, wind_down.py, health_check.py)
@@ -1065,9 +1068,9 @@ Migrate each portfolio as a batch:
 If portfolio is deprecated:
 ```bash
 # Option A: Mark delegated in FLEET_STATE
-# Option B: Archive to ~/archive/
-tar -czvf ~/archive/GM-{PORTFOLIO}-archived-$(date +%Y-%m-%d).tar.gz ~/github/GM-{PORTFOLIO}
-rm -rf ~/github/GM-{PORTFOLIO}
+# Option B: Archive to ~/archive/. The folder is deleted only when the new archive was written and can be read
+A=~/archive/GM-{PORTFOLIO}-archived-$(date +%Y-%m-%d).tar.gz
+mkdir -p ~/archive && [ ! -e "$A" ] && tar -czf "$A" -C ~/github GM-{PORTFOLIO} && tar -tzf "$A" > /dev/null && rm -rf ~/github/GM-{PORTFOLIO}
 ```
 
 Update FLEET_STATE.yaml:

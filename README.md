@@ -13,9 +13,9 @@ AGET fixes this. It gives your agents persistent knowledge, shared memory, fleet
 
 **New to AGET?** Listen to the [audio introduction](https://youtu.be/zLSFeT9TF8E) — a narrated walkthrough of session rhythm, key skills, and fleet creation.
 
-## v3.40.1
+## v3.40.2
 
-See the [release notes](release-notes/v3.40.1.md) and [migration handoff](handoffs/RELEASE_HANDOFF_v3.40.1.md). Availability and receiver acceptance require separate verification.
+See the [release notes](release-notes/v3.40.2.md) and [migration handoff](handoffs/RELEASE_HANDOFF_v3.40.2.md). Availability and receiver acceptance require separate verification.
 
 The migration kit's test-body witness requires Python 3.12+ (`sys.monitoring`); on Python 3.10/3.11 a run needing that witness returns INCONCLUSIVE by design (weekly-train:R15).
 
@@ -23,24 +23,40 @@ The migration kit's test-body witness requires Python 3.12+ (`sys.monitoring`); 
 
 Start with the [Supervisor template](https://github.com/aget-framework/template-supervisor-aget). It coordinates your fleet and can create new agents.
 
+Once, a Python environment with the two packages the checks need:
+
 ```bash
-# 1. Clone the supervisor template
-git clone https://github.com/aget-framework/template-supervisor-aget my-supervisor
-
-# 2. Open in your CLI agent (Claude Code, Codex CLI, or Gemini CLI)
-cd my-supervisor
-
-# 3. Configure identity in .aget/version.json
-# Set agent_name and domain for your supervisor (see the template README).
-
-# 4. Start your first session
-# Tell your agent: "wake up"
-
-# 5. Create a new agent from a template
-# Tell your agent: "/aget-create-aget worker my-first-worker"
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
 ```
 
-See [GETTING_STARTED.md](GETTING_STARTED.md) for archetype selection and setup guidance. Follow the [Supervisor template setup](https://github.com/aget-framework/template-supervisor-aget#quick-start) for identity configuration and verification.
+In every new terminal window, run the `source` line again first.
+
+One folder with the supervisor, the core, and the template for the first agent:
+
+```bash
+mkdir aget-framework
+cd aget-framework
+git clone https://github.com/aget-framework/template-supervisor-aget my-supervisor
+git clone https://github.com/aget-framework/aget
+git clone https://github.com/aget-framework/template-worker-aget
+```
+
+In `my-supervisor/.aget/version.json`, change `"agent_name"` to `"my-supervisor"` and keep every other line: the tests check them. Then test it:
+
+```bash
+cd my-supervisor
+python3 -m pytest tests/ -v
+```
+
+All tests should pass.
+
+Open your CLI agent (Claude Code, Codex CLI, or Gemini CLI) from this same window and say "wake up". Then tell it: `/aget-create-aget worker my-first-worker-aget`
+
+An agent's name ends in `-aget` or `-AGET`; the creation script refuses any other name.
+
+See [GETTING_STARTED.md](GETTING_STARTED.md) for archetype selection and setup guidance. The [Supervisor template's own page](https://github.com/aget-framework/template-supervisor-aget#quick-start) shows the same steps.
 
 ## Key Features
 

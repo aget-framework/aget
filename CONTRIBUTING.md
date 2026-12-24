@@ -47,23 +47,36 @@ template-*/
 
 ## Workflow
 
-```bash
-# 1. Fork via the GitHub UI, then clone your fork
-git clone git@github.com:YOUR_USERNAME/aget.git
-cd aget
+1. Fork via the GitHub UI, then clone your fork (`YOUR_USERNAME` is your GitHub name) and make a branch:
 
-# 2. Branch
-git checkout -b fix/short-description     # or feature/short-description
+   ```bash
+   git clone git@github.com:YOUR_USERNAME/aget.git
+   cd aget
+   git checkout -b fix/short-description
+   ```
 
-# 3. Make your changes, then test
-python -m pytest tests -q
+2. Once, a Python environment with the two packages the tests need:
 
-# 4. Commit with a sign-off (-s), then push -- see "Sign your work" below
-git commit -s -m "fix: brief description"
-git push origin fix/short-description
+   ```bash
+   python3 -m venv ~/.venvs/aget
+   source ~/.venvs/aget/bin/activate
+   python3 -m pip install pytest pyyaml
+   ```
 
-# 5. Open a PR against aget-framework/aget
-```
+3. Make your changes, then test:
+
+   ```bash
+   python3 -m pytest tests -q
+   ```
+
+4. Stage your files with `git add`, commit with a sign-off (`-s`, see "Sign your work" below), then push:
+
+   ```bash
+   git commit -s -m "fix: brief description"
+   git push origin fix/short-description
+   ```
+
+5. Open a PR against aget-framework/aget.
 
 CI runs tests on Python 3.10–3.14, a blocking lint set (`ruff --select E9,F63,F7,F82`),
 and a check that no operator-identifying home paths appear in the repository.
@@ -136,8 +149,18 @@ git commit -s -m "fix: brief description"
 To add a sign-off to commits you have already made, before the pull request is merged:
 
 ```bash
-git commit --amend -s --no-edit      # the latest commit only
-git rebase --signoff HEAD~3          # the last 3 commits; use your own count
+git commit --amend -s --no-edit
+```
+
+That signs the latest commit only. For the last three (use your own count):
+
+```bash
+git rebase --signoff HEAD~3
+```
+
+Then send the changed commits:
+
+```bash
 git push --force-with-lease origin fix/short-description
 ```
 

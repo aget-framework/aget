@@ -127,7 +127,7 @@ class TemplateInstantiator:
             self._copy_template(dry_run)
 
             # Step 2: Update version.json
-            self._update_version_json(dry_run)
+            self._update_version_json(dry_run, persona)
 
             # Step 3: Update identity.json
             self._update_identity_json(persona, dry_run)
@@ -232,7 +232,7 @@ class TemplateInstantiator:
                 if deliverable(relative):
                     copy_file(relative)
 
-    def _update_version_json(self, dry_run: bool):
+    def _update_version_json(self, dry_run: bool, persona: Optional[str] = None):
         """Update version.json for agent instance."""
         version_file = self.agent_path / ".aget" / "version.json"
 
@@ -257,6 +257,13 @@ class TemplateInstantiator:
             data["agent_name"] = self.agent_name
             data["instantiated_from"] = self.template_path.name
             data["instantiated_date"] = datetime.now().strftime("%Y-%m-%d")
+
+            # The templates that name their archetype in identity.json test an agent for a persona here.
+            # Without --persona it is that archetype.
+            identity_file = self.agent_path / ".aget" / "identity.json"
+            archetype = json.loads(identity_file.read_text()).get("archetype") if identity_file.is_file() else None
+            if archetype and not data.get("persona"):
+                data["persona"] = persona or archetype.lower()
 
             # Add to migration history
             if "migration_history" not in data:

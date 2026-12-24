@@ -557,7 +557,7 @@ grep -q "vocabulary_ref\|VOCABULARY.md" private-{name}-aget/AGENTS.md || \
 
 # V3.6: CLAUDE.md symlink (L487)
 ls -la private-{name}-aget/CLAUDE.md | grep -q "AGENTS.md"
-# Expected: CLAUDE.md -> AGENTS.md symlink (per GETTING_STARTED.md)
+# Expected: CLAUDE.md is a link to AGENTS.md (per GETTING_STARTED.md)
 
 # V3.7: Session scripts deployed (L487)
 ls private-{name}-aget/.aget/patterns/session/
