@@ -101,7 +101,7 @@ def extract_frontmatter(content: str) -> Tuple[Optional[Dict], str]:
     if not has_yaml_frontmatter(content):
         return None, content
 
-    lines = content.split('\n')
+    lines = content.lstrip().split('\n')
     if lines[0].strip() != '---':
         return None, content
 
@@ -120,7 +120,7 @@ def extract_frontmatter(content: str) -> Tuple[Optional[Dict], str]:
     for line in lines[1:end_idx]:
         if ':' in line:
             key, _, value = line.partition(':')
-            frontmatter[key.strip()] = value.strip()
+            frontmatter[key.strip()] = value.strip().strip('"\'')
 
     remaining = '\n'.join(lines[end_idx + 1:]).strip()
     return frontmatter, remaining
@@ -237,6 +237,9 @@ def migrate_ldoc(file_path: Path, dry_run: bool = False,
     existing_fm, body = extract_frontmatter(content)
     if existing_fm and existing_fm.get('format_version') == '2.0':
         return True, f"Already v2: {ldoc_id}"
+    if existing_fm is not None:
+        # This script writes a new header from guesses; it cannot carry one over.
+        return False, f"Left unchanged: {ldoc_id} already has its own header; set format_version by hand"
 
     # Get file creation date
     try:
@@ -246,11 +249,7 @@ def migrate_ldoc(file_path: Path, dry_run: bool = False,
         created_date = None
 
     # Generate frontmatter
-    if existing_fm:
-        # Upgrade existing frontmatter
-        body_content = body
-    else:
-        body_content = content
+    body_content = content
 
     new_frontmatter = generate_frontmatter(ldoc_id, title, body_content, created_date)
     new_content = f"{new_frontmatter}\n\n{body_content}"
@@ -264,6 +263,10 @@ def migrate_ldoc(file_path: Path, dry_run: bool = False,
 
     # L021 Check 4: Create backup
     backup_path = file_path.with_suffix('.md.bak')
+    n = 2
+    while backup_path.exists() or backup_path.is_symlink():  # never use up someone's own .bak
+        backup_path = file_path.with_suffix(f'.md.bak{n}')
+        n += 1
     try:
         shutil.copy2(file_path, backup_path)
     except IOError as e:

@@ -36,8 +36,9 @@ Build an explicit path list from the release handoff/contract and your archetype
 
 For a single existing framework-owned file whose local contents are confirmed unmodified, the transfer looks like this (example only; include it only when selected by your release migration):
 
+Run inside the receiver repository after reviewing the selected path:
+
 ```bash
-# Run inside the receiver repository after reviewing the selected path.
 cp /path/to/new-template-source/scripts/wake_up.py scripts/wake_up.py
 git diff -- scripts/wake_up.py
 ```
@@ -48,7 +49,7 @@ Repeat only for the reviewed path list, using a merge where local changes exist.
 
 After the selected payload and dependencies are present, update `.aget/version.json` and any other version-bearing manifest identified by the release contract. Preserve the receiver's identity and migration history. Record target version, source commit, baseline commit, transferred paths and deliberate deviations.
 
-Run the release-specific acceptance checks and the receiver's supported checks. Where these scripts are supplied, include:
+Run the release-specific acceptance checks and the receiver's supported checks. The tests need `pytest` and PyYAML; if they are missing, see [No module named 'pytest'](#problem-no-module-named-pytest). Where these scripts are supplied, include:
 
 ```bash
 python3 -m pytest tests/ -v
@@ -71,6 +72,8 @@ For an uncommitted migration, use the recorded baseline and path list to restore
 ## Historical Examples
 
 The guides below describe older migrations. Their version-edit-only examples are historical, not a substitute for the payload-transfer and receiver-verification sequence above. Follow the target release's current migration artifacts when an older example conflicts.
+
+Their command blocks hold comments. On a Mac, type `setopt interactivecomments` in the window before you paste one.
 
 ---
 
@@ -529,9 +532,10 @@ python3 .aget/patterns/sync/version_consistency.py --expected 2.11.0
 **Solution**:
 1. Version control your changes: `git diff`
 2. Note customizations before upgrade
-3. Upgrade version.json only (don't pull template changes)
-4. Reapply customizations if needed
-5. Test thoroughly
+3. Replace the scripts that the target release changes, as its release notes say; merge where you changed one. A new number in `version.json` alone leaves the old scripts in place, and an old sign-off still commits and sends every file
+4. Then update `version.json`
+5. Reapply customizations if needed
+6. Test thoroughly
 
 **Best Practice**: Keep customizations in separate files (`.aget/custom/`)
 
@@ -588,12 +592,12 @@ git diff .aget/version.json
 
 **Fix**:
 ```bash
-# Install pytest
-pip install pytest
-
-# Or if using requirements
-pip install -r requirements.txt
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
 ```
+
+In every new terminal window, run the `source` line again first.
 
 ---
 

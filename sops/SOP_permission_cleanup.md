@@ -75,6 +75,8 @@ Note before/after counts + sizes in your session record.
 cp .claude/settings.local.json.bak.YYYYMMDD .claude/settings.local.json
 ```
 
+This restores the settings from before that day's first run. A later run on the same day writes `.bak.YYYYMMDD.2`, then `.3`; use the name that the run you want to undo printed.
+
 ## Prevention
 
 - Prefer broad patterns (`Bash(git:*)`) over specific commands when approving

@@ -31,13 +31,17 @@ New to AGET? Start with the audio introduction — a narrated walkthrough coveri
 ### Quick Start
 
 1. **Choose archetype** based on use case (see [GETTING_STARTED.md](GETTING_STARTED.md))
-2. **Clone template**:
+2. **Clone template** (the worker as the example):
    ```bash
-   gh repo clone aget-framework/template-{archetype}-aget my-agent
+   git clone https://github.com/aget-framework/template-worker-aget my-agent
+   cd my-agent
    ```
-3. **Configure identity** in `.aget/version.json`
-4. **Run tests**:
+3. **Configure identity**: in `.aget/version.json`, change `"agent_name"` to `"my-agent"` and keep every other line
+4. **Run tests**, once the two packages they need are there:
    ```bash
+   python3 -m venv ~/.venvs/aget
+   source ~/.venvs/aget/bin/activate
+   python3 -m pip install pytest pyyaml
    python3 -m pytest tests/ -v
    ```
 5. **Start using** with your CLI tool (Claude Code, Codex CLI, Gemini CLI, etc.)
@@ -83,8 +87,10 @@ See [releases/v3.15.0](https://github.com/aget-framework/aget/releases/tag/v3.15
 
 ```bash
 cd your-agent
-git stash  # or commit pending changes
+git status --short
 ```
+
+Commit the changes it lists first, file by file; keys and private files stay out of Git.
 
 #### Step 2: Update Version
 
@@ -99,18 +105,19 @@ Edit `.aget/version.json`:
 
 #### Step 3: Remediate BC-001 (if applicable)
 
+Check whether any scripts use the removed shim:
+
 ```bash
-# Check whether any scripts use the removed shim
 grep -r "aget_agent_name\|aget_instance_type" scripts/ .aget/patterns/ || echo "No BC-001 impact"
 ```
 
 #### Step 4: Verify Skills
 
 ```bash
-# Conformant templates have 32 universal skills
 ls .claude/skills/ | wc -l
-# If fewer than 32, run your template's upgrade script or re-clone from current template
 ```
+
+Conformant templates have 32 universal skills or more. If yours has fewer, copy the missing ones from the current release of your template.
 
 #### Step 5: Run Tests
 
@@ -147,38 +154,60 @@ Choose the fleet size that fits your situation:
 
 ### MVF-0: Solo Agent (30 minutes)
 
+Once, a Python environment with the two packages the checks need:
+
 ```bash
-# 1. Clone any single template
-gh repo clone aget-framework/template-worker-aget my-agent
-cd my-agent
-
-# 2. Configure identity
-# Edit .aget/version.json: set agent_name, domain
-
-# 3. Verify
-python3 -m pytest tests/ -v
-
-# 4. Start
-# Open in Claude Code (or your CLI tool) and say: "wake up"
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
 ```
+
+In every new terminal window, run the `source` line again first.
+
+Clone any single template:
+
+```bash
+git clone https://github.com/aget-framework/template-worker-aget my-agent
+cd my-agent
+```
+
+In `.aget/version.json`, change `"agent_name"` to `"my-agent"` and keep every other line. Then test it:
+
+```bash
+python3 -m pytest tests/ -v
+```
+
+Open Claude Code (or your CLI tool) from this same window and say: "wake up".
 
 No supervisor needed. The agent accumulates knowledge independently across sessions.
 
 ### MVF-1: Supervisor + One Worker (1 hour)
 
+The Python environment is the one of MVF-0 above.
+
+One folder with the supervisor, the core, and the template for the first agent:
+
 ```bash
-# Step 1: Create supervisor first
-gh repo clone aget-framework/template-supervisor-aget my-supervisor
-cd my-supervisor
-# Edit .aget/version.json: agent_name = "my-supervisor", domain = "coordination"
-
-# Step 2: In your supervisor session, create a worker
-# Tell your supervisor agent: "/aget-create-aget worker my-worker"
-# The supervisor handles cloning, identity setup, and fleet registration
-
-# Step 3: Verify fleet health
-# Tell your supervisor: "health check"
+mkdir aget-framework
+cd aget-framework
+git clone https://github.com/aget-framework/template-supervisor-aget my-supervisor
+git clone https://github.com/aget-framework/aget
+git clone https://github.com/aget-framework/template-worker-aget
 ```
+
+In `my-supervisor/.aget/version.json`, change `"agent_name"` to `"my-supervisor"` and keep every other line: the tests check them. Then test it:
+
+```bash
+cd my-supervisor
+python3 -m pytest tests/ -v
+```
+
+All tests should pass.
+
+Open your CLI agent from this same window and say "wake up". Then:
+
+1. Tell it: `/aget-create-aget worker my-first-worker-aget`. The skill makes the agent, tests it and leads through the hand-over to the supervisor. A name ends in `-aget` or `-AGET`.
+2. Ask the supervisor for a "health check".
 
 ### Fleet Structure
 

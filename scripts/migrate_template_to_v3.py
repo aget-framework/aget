@@ -36,6 +36,7 @@ class TemplateMigrator:
         self.archive_path = self.aget_path / "archive"
         self.dry_run = dry_run
         self.actions: List[Dict[str, Any]] = []
+        self.taken = set()  # archive names already given out in this run
         self.manifest: Dict[str, Any] = {
             "migration_date": datetime.now().isoformat(),
             "template": template_path.name,
@@ -67,9 +68,10 @@ class TemplateMigrator:
             for item in analysis["compliance"]["legacy_files"]:
                 self._archive_item(item["path"])
 
-            # Delete framework code
+            # Framework code leaves the template, but by way of the archive: a docs/
+            # folder can also hold a person's own notes (CAP-MIG-005-05)
             for item in analysis["compliance"]["delete_candidates"]:
-                self._delete_item(item["path"])
+                self._archive_item(item["path"])
 
             # Write archive manifest
             self._write_manifest()
@@ -99,6 +101,16 @@ class TemplateMigrator:
             if not self.dry_run:
                 dir_path.mkdir(parents=True, exist_ok=True)
 
+    def _free_name(self, folder: Path, name: str) -> Path:
+        """A place not used in the archive, so that nothing archived is ever replaced. The name stays
+        the same under a numbered folder: a new name would slip past the patterns in .gitignore."""
+        target, n = folder / name, 2
+        while target.exists() or target.is_symlink() or target in self.taken:
+            target = folder / str(n) / name
+            n += 1
+        self.taken.add(target)
+        return target
+
     def _archive_item(self, relative_path: str):
         """Archive a legacy item."""
         # Remove trailing slash and handle path
@@ -108,14 +120,16 @@ class TemplateMigrator:
         source = self.template_path / clean_path
         if not source.exists():
             return
+        if source.is_symlink():  # moved deeper, a relative link would lead nowhere
+            print(f"Not moved, because it is a link: {relative_path}")
+            self.actions.append({"type": "kept_link", "path": relative_path})
+            return
 
         # Determine target location
         if source.is_dir():
-            dir_name = source.name
-            target = self.archive_path / "_legacy_dirs" / dir_name
+            target = self._free_name(self.archive_path / "_legacy_dirs", source.name)
         else:
-            file_name = source.name
-            target = self.archive_path / "_legacy_files" / file_name
+            target = self._free_name(self.archive_path / "_legacy_files", source.name)
 
         action = {
             "type": "archive",
@@ -131,43 +145,16 @@ class TemplateMigrator:
         })
 
         if not self.dry_run:
-            if target.exists():
-                if target.is_dir():
-                    shutil.rmtree(target)
-                else:
-                    target.unlink()
+            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(source), str(target))
-
-    def _delete_item(self, relative_path: str):
-        """Delete a framework code directory."""
-        clean_path = relative_path.rstrip("/")
-        if clean_path.startswith("./"):
-            clean_path = clean_path[2:]
-        target = self.template_path / clean_path
-        if not target.exists():
-            return
-
-        action = {
-            "type": "delete",
-            "path": relative_path,
-            "reason": "Framework code should not be in templates",
-        }
-        self.actions.append(action)
-
-        self.manifest["deleted_items"].append({
-            "path": relative_path,
-            "type": "directory" if target.is_dir() else "file",
-        })
-
-        if not self.dry_run:
-            if target.is_dir():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
 
     def _write_manifest(self):
         """Write the archive manifest."""
         manifest_path = self.archive_path / "_archive_manifest.json"
+        n = 2
+        while manifest_path.exists():
+            manifest_path = self.archive_path / f"_archive_manifest_{n}.json"
+            n += 1
 
         action = {
             "type": "write_manifest",
@@ -266,7 +253,6 @@ def main():
     # Group actions by type
     create_actions = [a for a in results["actions"] if a["type"] == "create_dir"]
     archive_actions = [a for a in results["actions"] if a["type"] == "archive"]
-    delete_actions = [a for a in results["actions"] if a["type"] == "delete"]
     manifest_actions = [a for a in results["actions"] if a["type"] == "write_manifest"]
 
     if create_actions:
@@ -281,14 +267,6 @@ def main():
             print(f"  -> {action['source']}")
             if args.verbose:
                 print(f"     to: {action['target']}")
-        print()
-
-    if delete_actions:
-        print("Delete items:")
-        for action in delete_actions:
-            print(f"  X {action['path']}")
-            if args.verbose:
-                print(f"     reason: {action['reason']}")
         print()
 
     if manifest_actions:

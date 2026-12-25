@@ -138,8 +138,11 @@ python3 validate_naming_conventions.py .
 
 ## Step 7: Commit
 
+Look at the list before you add anything: keys and private files stay out. Add only files this migration changed.
+
 ```bash
-git add .
+git status --short
+git add <file> <file>
 git commit -m "chore: migrate to AGET v2.12.0
 
 - Updated version.json to 2.12.0

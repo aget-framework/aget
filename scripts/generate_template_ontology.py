@@ -422,13 +422,18 @@ def generate_ontology(template_path: Path, output_dir: Path = None) -> tuple:
     if output_dir is None:
         output_dir = template_path / "specs"
 
+    vocab_path = output_dir / f"{archetype_normalized}_VOCABULARY.md"
+    spec_path = output_dir / f"{archetype_normalized}_SPEC.md"
+    kept = [p for p in (vocab_path, spec_path) if p.exists() or p.is_symlink()]
+    if kept:
+        raise FileExistsError(
+            "Not written, already there: " + ", ".join(str(p) for p in kept)
+            + "\nUse --output-dir with a new folder and compare, or move these files away first.")
+
     output_dir.mkdir(parents=True, exist_ok=True)
 
     vocab_content = generate_vocabulary_md(template_name, archetype_normalized, identity)
     spec_content = generate_spec_md(template_name, archetype_normalized, identity)
-
-    vocab_path = output_dir / f"{archetype_normalized}_VOCABULARY.md"
-    spec_path = output_dir / f"{archetype_normalized}_SPEC.md"
 
     with open(vocab_path, 'w') as f:
         f.write(vocab_content)
@@ -480,18 +485,34 @@ def main():
             sys.exit(1)
 
         print(f"Generating ontologies for {len(templates)} templates...")
+        written, refused = 0, 0
         for template_path in templates:
+            output_dir = Path(args.output_dir) / template_path.name if args.output_dir else None
             if args.dry_run:
                 identity = get_template_identity(template_path)
                 archetype = get_archetype(identity, template_path.name)
-                print(f"  {template_path.name} -> {archetype}_VOCABULARY.md, {archetype}_SPEC.md")
+                out = output_dir or template_path / "specs"
+                names = [out / f"{archetype}_VOCABULARY.md", out / f"{archetype}_SPEC.md"]
+                there = [p for p in names if p.exists()]
+                print(f"  {template_path.name} -> {names[0]}, {names[1]}"
+                      + (" (already there, would be left unchanged)" if there else ""))
+                written += 0 if there else 2
             else:
-                vocab_path, spec_path = generate_ontology(template_path)
+                try:
+                    vocab_path, spec_path = generate_ontology(template_path, output_dir)
+                except FileExistsError as e:
+                    print(f"  {template_path.name}: {e}")
+                    refused += 1
+                    continue
+                written += 2
                 print(f"  {template_path.name}")
                 print(f"    -> {vocab_path}")
                 print(f"    -> {spec_path}")
 
-        print(f"\n{'Would generate' if args.dry_run else 'Generated'} {len(templates) * 2} files")
+        print(f"\n{'Would generate' if args.dry_run else 'Generated'} {written} files")
+        if refused:
+            print(f"{refused} template(s) left unchanged")
+            sys.exit(1)
 
     elif args.template:
         template_path = Path(args.template)
@@ -511,8 +532,14 @@ def main():
             print(f"Would generate:")
             print(f"  {out / f'{archetype}_VOCABULARY.md'}")
             print(f"  {out / f'{archetype}_SPEC.md'}")
+            if any((out / f"{archetype}_{kind}.md").exists() for kind in ("VOCABULARY", "SPEC")):
+                print("Already there: a real run would leave these unchanged and stop")
         else:
-            vocab_path, spec_path = generate_ontology(template_path, output_dir)
+            try:
+                vocab_path, spec_path = generate_ontology(template_path, output_dir)
+            except FileExistsError as e:
+                print(e, file=sys.stderr)
+                sys.exit(1)
             print(f"Generated:")
             print(f"  {vocab_path}")
             print(f"  {spec_path}")

@@ -174,6 +174,14 @@ def generate_zsh(agents: list[dict], output_file: Path = None) -> str:
 
     if output_file:
         output_file = Path(output_file).expanduser()
+        if output_file.exists() or output_file.is_symlink():
+            other, n = output_file.with_name(output_file.name + ".new"), 2
+            while other.exists():
+                other, n = output_file.with_name(f"{output_file.name}.new{n}"), n + 1
+            print(f"Not written: {output_file} already exists, and it may hold your own aliases.\n"
+                  f"Write to a new name, compare, then replace it yourself:\n"
+                  f"  --output {other}", file=sys.stderr)
+            sys.exit(1)
         output_file.parent.mkdir(parents=True, exist_ok=True)
         with open(output_file, "w") as f:
             f.write(content)

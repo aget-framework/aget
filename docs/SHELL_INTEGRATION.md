@@ -194,6 +194,8 @@ python3 /path/to/aget/scripts/generate_agents_zsh.py \
   --output ~/.aget/agents.zsh
 ```
 
+The generator never replaces a file that exists, because it may hold aliases you wrote. To generate again, write to a new name, compare, then replace the old file yourself.
+
 Or manually maintain `~/.aget/agents.zsh` for smaller setups.
 
 ---

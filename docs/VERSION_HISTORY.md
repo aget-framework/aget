@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.40.2** (2026-12-24) — Patch; verify publication via the annotated tag and GitHub Release object
+
+Wind-down and sign-off in six templates commit only the files added with `git add`; up to v3.40.1 both committed every file that Git does not ignore, and sign-off sent them. Faults by which the clean-up, installer, organizer, migration and generator scripts deleted or wrote over a person's files are repaired; `release-notes/v3.40.2.md` names the cases that remain.
+
 **v3.40.1** (2026-12-23) — Patch; verify publication via the annotated tag and GitHub Release object
 
 Two fixes: the supervisor and spec-engineer templates' README identity step shows the domain their own tests accept; an upgrade no longer adds three session patterns and a compatibility checker that the release does not list to a member that lacks them. See `release-notes/v3.40.1.md`.

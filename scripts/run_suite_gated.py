@@ -48,15 +48,17 @@ report the probe **PARTIAL naming the deselection** — never as a clean pass.
 """
 
 import argparse
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
 def _git(repo, *args):
     r = subprocess.run(["git", "-C", str(repo), *args],
                        capture_output=True, text=True, timeout=60)
-    return r.stdout.strip()
+    return r.stdout.rstrip("\n")  # a leading space belongs to the first line of git status
 
 
 def snapshot(repo):
@@ -126,6 +128,39 @@ def gated_run(repo, pytest_args, timeout, quiet=False, allow_paths=()):
     return violations, exempted, proc
 
 
+def _edited(repo):
+    """Tracked files whose text on disk differs from what is staged."""
+    return [f for f in _git(repo, "diff", "--name-only", "-z").split("\0") if f]
+
+
+def _now(path):
+    """Bytes and permissions of a plain file; None for a link or when nothing is there."""
+    return (path.read_bytes(), path.stat().st_mode & 0o777) if path.is_file() and not path.is_symlink() else None
+
+
+def _put_back(repo, kept, aside, with_mutated):
+    """Restore the tree to what it was before the run. The text on disk may be a test's or a person's,
+    and nothing tells them apart, so every file is copied aside before it is written over."""
+    mutated = [f for f in _edited(repo) if f not in kept] if with_mutated else []
+    changed = [f for f, was in kept.items() if was and _now(repo / f) != was]
+    for f in mutated + changed:
+        if (repo / f).is_file() and not (repo / f).is_symlink():
+            n = 1
+            while (aside / str(n) / f).exists():
+                n += 1
+            (aside / str(n) / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / f, aside / str(n) / f)
+            print(f"        {f}: put back; what stood there is in {aside / str(n) / f}")
+    if mutated:
+        _git(repo, "--literal-pathspecs", "checkout", "--", *mutated)
+    for f in changed:
+        if (repo / f).is_symlink():  # a test put a link in its place: do not write through it
+            (repo / f).unlink()
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_bytes(kept[f][0])
+        (repo / f).chmod(kept[f][1])
+
+
 def bisect(repo, timeout, allow_paths=()):
     """Find every test file that mutates the repo, one file at a time.
 
@@ -138,20 +173,42 @@ def bisect(repo, timeout, allow_paths=()):
         print(f"no tests/test_*.py under {repo}", file=sys.stderr)
         return []
     print(f"bisecting {len(tests)} test file(s) at {repo.name} — gate between every run\n")
+    # Edits that were there before the run belong to someone: remember their exact bytes
+    # and permissions and put them back, instead of checking out the whole tree over them.
+    kept = {f: _now(repo / f) for f in _edited(repo)}
+    if kept:
+        print(f"{len(kept)} tracked file(s) have edits that are not staged; they are kept as they are now.")
+    print("Do not edit files here while this runs: every changed file is put back after each test file.\n")
+    # Outside every repository, always writable, and readable for this person only
+    aside = Path(tempfile.mkdtemp(prefix=f"{repo.resolve().name}.bisect-saved-"))
     igniters = []
-    for t in tests:
-        rel = t.relative_to(repo)
-        violations, _ex, _p = gated_run(repo, [str(rel)], timeout, quiet=True,
-                                        allow_paths=allow_paths)
-        if violations:
-            igniters.append((str(rel), violations))
-            print(f"  *** IGNITER: {rel}")
-            for v in violations:
-                print(f"        {v}")
-            # Restore so the next file is measured from a clean baseline, not a
-            # cumulative one — otherwise every later file inherits this one's mutation
-            # and the whole tail reads as an igniter.
-            _git(repo, "checkout", "--", ".")
+    try:
+        for t in tests:
+            rel = t.relative_to(repo)
+            violations = None
+            try:
+                violations, _ex, _p = gated_run(repo, [str(rel)], timeout, quiet=True,
+                                                allow_paths=allow_paths)
+                if violations:
+                    igniters.append((str(rel), violations))
+                    print(f"  *** IGNITER: {rel}")
+                    for v in violations:
+                        print(f"        {v}")
+            finally:
+                # Restore so the next file is measured from a clean baseline, not a
+                # cumulative one — otherwise every later file inherits this one's mutation
+                # and the whole tail reads as an igniter. The edits come back after Ctrl-C, too.
+                _put_back(repo, kept, aside, bool(violations))
+                if violations is None:
+                    for f in _edited(repo):
+                        if f not in kept:
+                            print(f"        {f}: changed while {rel} ran, by the test or by you; see git diff")
+    finally:
+        if any(aside.iterdir()):
+            print(f"\nWhat stood in the files that were put back is kept in {aside}")
+            print("That is a temporary folder: the computer clears it after some days. Copy out what is yours.")
+        else:
+            aside.rmdir()
     return igniters
 
 

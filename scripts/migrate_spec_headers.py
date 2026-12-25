@@ -60,6 +60,17 @@ SPEC_ID_REGISTRY = {
 }
 
 
+# Carried over when present
+OPTIONAL_FIELDS = [
+    "Change Proposal",
+    "Change Origin",
+    "Implements",
+    "Supersedes",
+    "Related Specs",
+    "Consolidates",
+]
+
+
 def get_spec_id(filename: str) -> Optional[str]:
     """Get Spec ID for a given filename."""
     return SPEC_ID_REGISTRY.get(filename)
@@ -101,6 +112,26 @@ def parse_header_lines(content: str) -> Tuple[List[str], int, Dict[str, str]]:
     return header_lines, header_end, fields
 
 
+def dropped_lines(content: str, header_end: int) -> List[str]:
+    """Header lines the new header would not carry over."""
+    kept_fields = {"Version", "Status", "Category", "Format Version", "Created", "Updated",
+                   "Author", "Location"} | set(OPTIONAL_FIELDS)
+    lost, titles, seen = [], 0, set()
+    for line in content.split("\n")[:header_end - 1]:
+        if not line.strip():
+            continue
+        if line.startswith("# "):
+            titles += 1
+            if titles == 1:
+                continue
+        match = re.match(r"\*\*([^*]+)\*\*:\s*(.+)", line)
+        if match and match.group(1).strip() in kept_fields and match.group(1).strip() not in seen:
+            seen.add(match.group(1).strip())
+            continue
+        lost.append(line.strip())
+    return lost
+
+
 def generate_new_header(fields: Dict[str, str], spec_id: Optional[str], filename: str) -> List[str]:
     """Generate standardized header lines."""
     lines = []
@@ -128,16 +159,7 @@ def generate_new_header(fields: Dict[str, str], spec_id: Optional[str], filename
     lines.append(f"**Location**: {location}")
 
     # Optional fields (preserve if present)
-    optional_fields = [
-        "Change Proposal",
-        "Change Origin",
-        "Implements",
-        "Supersedes",
-        "Related Specs",
-        "Consolidates",
-    ]
-
-    for field in optional_fields:
+    for field in OPTIONAL_FIELDS:
         if field in fields:
             lines.append(f"**{field}**: {fields[field]}")
 
@@ -175,6 +197,11 @@ def migrate_spec(path: Path, dry_run: bool = True) -> Tuple[bool, str]:
     if "Spec ID" in fields:
         return False, "Already has Spec ID"
 
+    # Leave the file alone when its header holds text the new header has no place for
+    lost = dropped_lines(content, header_end)
+    if lost:
+        return False, f"Left unchanged: {len(lost)} header line(s) would be lost, first: {lost[0][:70]}"
+
     # Generate new header
     new_header_lines = generate_new_header(fields, spec_id, path.name)
 
@@ -203,8 +230,7 @@ def main():
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        default=True,
-        help="Show what would be changed (default)"
+        help="Show what would be changed (default; wins over --execute)"
     )
     parser.add_argument(
         "--execute",
@@ -220,7 +246,7 @@ def main():
     args = parser.parse_args()
     path = Path(args.path)
 
-    dry_run = not args.execute
+    dry_run = args.dry_run or not args.execute
 
     if not path.exists():
         print(f"Error: Path does not exist: {path}")
@@ -252,7 +278,7 @@ def main():
                 print(f"[{mode}] [CHANGE] {spec_file.name}: {message}")
             else:
                 skipped_count += 1
-                if args.verbose:
+                if args.verbose or message.startswith("Left unchanged"):
                     print(f"[SKIP] {spec_file.name}: {message}")
 
         print(f"\nSummary:")

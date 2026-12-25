@@ -11,11 +11,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.40.1**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.40.2**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.40.2] - 2026-12-24
+
+Previous release: v3.40.1. Supported routes: v3.39.1, v3.40.0 and v3.40.1 to v3.40.2, each in one kit run.
+
+### Changed
+
+- **In six templates (advisor, consultant, developer, spec-engineer, supervisor, worker), wind-down and sign-off commit only the files you added with `git add`.** Every other file you made or changed stays on your computer; the scripts name what was left out, but not files that Git ignores, and at most twenty names in each list. Commits that are not sent yet still go along, also those an old wind-down made. Up to v3.40.1 both committed every file that Git does not ignore, and sign-off sent them, a `.env` file included; the supervisor template already left out `.env`, but not a name like `.env.local`. An agent or project set up earlier keeps its old scripts until they are replaced: see [release-notes/v3.40.2.md](release-notes/v3.40.2.md).
+
+### Fixed
+
+- `scripts/run_suite_gated.py --bisect` puts unsaved edits back, also after Ctrl-C; the release notes name the cases in which it cannot. Before, it ran `git checkout -- .` and they were lost.
+- `scripts/migrate_template_to_v3.py` archives `docs/` instead of deleting it, and replaces nothing in an earlier archive.
+- `scripts/migrate_ldoc_to_v2.py` and `scripts/migrate_spec_headers.py` leave a file unchanged when they would lose header text.
+- `scripts/generate_template_ontology.py` and `scripts/generate_agents_zsh.py` do not write over files that exist. With `--all`, the ontology generator obeys `--output-dir`.
+- `scripts/permission_cleanup.py`, in the core and all 13 templates: a second run on the same day keeps the first backup.
+- `scripts/instantiate_template.py` says when PyYAML is missing, and writes the persona that six templates test for.
+- The start pages name the packages the checks need and fetch every folder they use. The core's pages use agent names the creation script accepts.
+
+No file format changes. Four commands now stop with an error where they went on before: `migrate_issues.py` without `--repo`, `generate_agents_zsh.py` and `generate_template_ontology.py` when the output file exists, and `setup.sh` when it runs a second time. The changed habit is the first entry above. For details see [release-notes/v3.40.2.md](release-notes/v3.40.2.md).
 
 ## [3.40.1] - 2026-12-23
 

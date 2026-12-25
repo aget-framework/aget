@@ -42,46 +42,45 @@ AGET provides 12 archetype templates:
 
 ### 2. Instantiate Your Agent
 
+Once, a Python environment with the two packages the checks need:
+
 ```bash
-# Clone the framework
-git clone https://github.com/aget-framework/aget.git
-cd aget-framework
-
-# Create your agent from a template
-python3 aget/scripts/instantiate_template.py \
-  --template template-developer-aget \
-  --name my-project-AGET \
-  --persona "Project Developer for MyApp"
-
-# Navigate to your agent
-cd my-project-AGET
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
 ```
 
-### 3. Customize Your Agent
+In every new terminal window, run the `source` line again first.
+
+One folder with the core and the template, and the agent made from it. The worker is the example:
+
+```bash
+mkdir aget-framework
+cd aget-framework
+git clone https://github.com/aget-framework/aget
+git clone https://github.com/aget-framework/template-worker-aget
+python3 aget/scripts/instantiate_template.py --template template-worker-aget --name my-first-worker-aget
+cd my-first-worker-aget
+```
+
+An agent's name ends in `-aget` or `-AGET`; the script refuses any other name. Which agents pass all their own tests in this release: worker (either ending), supervisor with `-AGET`, and analyst, architect, executive, operator, researcher and reviewer with `-aget`. Agents made from advisor, consultant, developer and spec-engineer work, but 21 to 34 of their tests ask for folders and fields that the templates do not bring.
+
+### 3. Verify Setup
+
+```bash
+python3 -m pytest tests/ -v
+python3 ../aget/verification/validate_template_instance.py .
+```
+
+For an agent whose name ends in `-AGET`, the second command reports `Unknown instance_type: 'AGET'`. That is a known fault of this check, not of your agent.
+
+### 4. Customize Your Agent
 
 Edit these files to personalize your agent:
 
-```bash
-# Update identity
-nano .aget/identity.json
-
-# Customize charter
-nano governance/CHARTER.md
-
-# Set mission and scope
-nano governance/MISSION.md
-nano governance/SCOPE_BOUNDARIES.md
-```
-
-### 4. Verify Setup
-
-```bash
-# Run validation
-python3 -m pytest tests/ -v
-
-# Or use template-aware validator
-python3 ../aget/validation/validate_template_instance.py .
-```
+- `.aget/identity.json`: its identity
+- `governance/CHARTER.md`: what it is and is not
+- `governance/MISSION.md` and `governance/SCOPE_BOUNDARIES.md`: its goals and limits
 
 ### 5. Start Using Your Agent
 
@@ -89,7 +88,7 @@ Create your first session:
 
 ```bash
 mkdir -p sessions
-echo "# Session $(date +%Y-%m-%d)" > sessions/session_$(date +%Y-%m-%d).md
+echo "# Session $(date +%Y-%m-%d)" >> sessions/session_$(date +%Y-%m-%d_%H%M).md
 ```
 
 ---
@@ -189,11 +188,15 @@ Every AGET agent is composed of five dimensions:
 
 ### Wake Up an Agent
 
-```bash
-# In agent directory
-python3 .aget/patterns/session/wake_up.py
+In agent directory:
 
-# Or manually
+```bash
+python3 scripts/wake_up.py
+```
+
+By hand:
+
+```bash
 cat .aget/version.json
 cat .aget/identity.json
 git status
@@ -201,9 +204,10 @@ git status
 
 ### Wind Down a Session
 
+Create session handoff:
+
 ```bash
-# Create session handoff
-cat > sessions/handoff_$(date +%Y-%m-%d).md << 'EOF'
+cat >> sessions/handoff_$(date +%Y-%m-%d_%H%M).md << 'EOF'
 # Session Handoff
 
 ## What we set out to do
@@ -219,12 +223,13 @@ EOF
 
 ### Capture a Learning
 
+Create L-doc:
+
 ```bash
-# Create L-doc
-cat > .aget/evolution/L001_my_first_learning.md << 'EOF'
+cat >> .aget/evolution/L001_my_first_learning.md << 'EOF'
 # L001: My First Learning
 
-**Date**: $(date +%Y-%m-%d)
+**Date**: YYYY-MM-DD
 **Context**: ...
 
 ## Observation
@@ -240,11 +245,15 @@ EOF
 
 ### Export Knowledge (Framework Ejection)
 
-```bash
-# Export portable content
-python3 ../aget/scripts/export_agent_knowledge.py . --output ./export
+Export portable content:
 
-# Check what would be exported
+```bash
+python3 ../aget/scripts/export_agent_knowledge.py . --output ./export
+```
+
+Check what would be exported:
+
+```bash
 python3 ../aget/scripts/export_agent_knowledge.py . --check
 ```
 
@@ -255,27 +264,30 @@ python3 ../aget/scripts/export_agent_knowledge.py . --check
 ### Template/Instance Validator
 
 ```bash
-# Validates with type-appropriate checks
-python3 aget/validation/validate_template_instance.py /path/to/agent
-
-# Strict mode (warnings = failures)
-python3 aget/validation/validate_template_instance.py /path/to/agent --strict
+python3 aget/verification/validate_template_instance.py my-first-worker-aget
 ```
+
+With `--strict`, warnings count as failures.
 
 ### L-doc Index Generator
 
-```bash
-# Generate index for 50+ L-docs
-python3 aget/scripts/generate_ldoc_index.py /path/to/agent
+Generate index for 50+ L-docs:
 
-# Check if index is needed
+```bash
+python3 aget/scripts/generate_ldoc_index.py /path/to/agent
+```
+
+Check if index is needed:
+
+```bash
 python3 aget/scripts/generate_ldoc_index.py /path/to/agent --check
 ```
 
 ### Template Compliance Analyzer
 
+Analyze template compliance:
+
 ```bash
-# Analyze template compliance
 python3 aget/scripts/analyze_template_compliance.py /path/to/template
 ```
 
@@ -330,46 +342,47 @@ The recommended way to build an AGET fleet:
 
 ### 1. Start with a Supervisor
 
-```bash
-# Create your supervisor repo from the template
-gh repo create my-fleet-supervisor-AGET \
-  --template aget-framework/template-supervisor-aget \
-  --private \
-  --clone
-cd my-fleet-supervisor-AGET
-```
-
-> **Important**: Use `gh repo create --template` (not `gh repo clone`). This creates a new repository you own, rather than a read-only clone of the template.
-
-Configure `.aget/version.json` with your fleet's identity:
-
-```json
-{
-  "aget_version": "3.12.0",
-  "aget_agent_name": "my-fleet-supervisor-AGET",
-  "aget_short_name": "SUP",
-  "aget_instance_type": "aget",
-  "aget_archetype": "supervisor",
-  "aget_domain": "my-domain",
-  "aget_portfolio": "main",
-  "aget_managed_by": "none",
-  "template_origin": "template-supervisor-aget",
-  "created_date": "2026-04-11"
-}
-```
-
-Create the fleet registry so workers can be registered later:
+Once, a Python environment with the two packages the checks need:
 
 ```bash
-mkdir -p .aget/fleet
-# Create .aget/fleet/FLEET_STATE.yaml with your supervisor as the first entry
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
 ```
 
-Verify your setup:
+In every new terminal window, run the `source` line again first.
+
+One folder with the supervisor, the core, and the template for the first agent:
 
 ```bash
+mkdir aget-framework
+cd aget-framework
+git clone https://github.com/aget-framework/template-supervisor-aget my-supervisor
+git clone https://github.com/aget-framework/aget
+git clone https://github.com/aget-framework/template-worker-aget
+```
+
+In `my-supervisor/.aget/version.json`, change `"agent_name"` to `"my-supervisor"` and keep every other line: the tests check them. Then test it:
+
+```bash
+cd my-supervisor
 python3 -m pytest tests/ -v
+```
+
+All tests should pass.
+
+The health check of the same folder:
+
+```bash
 python3 scripts/health_check.py
+```
+
+To keep the supervisor in a repository of your own, make an empty private repository on GitHub and connect the folder to it. `NEW_REPOSITORY_URL` stands for its address:
+
+```bash
+git remote remove origin
+git remote add origin NEW_REPOSITORY_URL
+git push -u origin main
 ```
 
 ### 2. Use the Supervisor to Create Agents
@@ -387,12 +400,12 @@ The `/aget-create-aget` skill guides you through a 9-gate creation process:
 - **G5**: Validation (contract tests)
 - **G7**: Supervisor handoff (fleet registration)
 
-Each worker's `.aget/version.json` references the supervisor via `managed_by`:
+Each worker's `.aget/version.json` references the supervisor via `managed_by` (change these two lines only, keep the others):
 
 ```json
 {
-  "aget_agent_name": "my-first-worker-aget",
-  "aget_managed_by": "my-fleet-supervisor-AGET"
+  "agent_name": "my-first-worker-aget",
+  "managed_by": "my-supervisor"
 }
 ```
 

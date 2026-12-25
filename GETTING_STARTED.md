@@ -66,57 +66,43 @@ Start Here
 
 ## Step 2: Clone Your Template
 
-```bash
-# Replace {archetype} with your choice from Step 1
-gh repo clone aget-framework/template-{archetype}-aget my-agent-name
-cd my-agent-name
-```
-
-### Examples
+The worker as the example; for another archetype, put its name from Step 1 in place of both `worker`:
 
 ```bash
-# For a development assistant
-gh repo clone aget-framework/template-developer-aget my-dev-assistant
-
-# For a research agent
-gh repo clone aget-framework/template-researcher-aget my-research-agent
-
-# For a task executor
-gh repo clone aget-framework/template-worker-aget my-worker-agent
+git clone https://github.com/aget-framework/template-worker-aget my-worker-agent
+cd my-worker-agent
 ```
 
 ---
 
 ## Step 3: Configure Identity
 
-Edit `.aget/version.json`:
-
-```json
-{
-  "agent_name": "my-agent-name",
-  "aget_version": "3.15.0",
-  "instance_type": "AGET",
-  "archetype": "developer",
-  "domain": "your-domain-here",
-  "template": "developer",
-  "created": "2026-02-14"
-}
-```
+In `.aget/version.json`, change `"agent_name"` to `"my-worker-agent"` and keep every other line: the tests check them, and the version must stay the one you fetched.
 
 ### Key Fields
 
 | Field | Description | Example |
 |-------|-------------|---------|
-| `agent_name` | Your agent's name | `my-dev-assistant` |
-| `instance_type` | `AGET` (action) or `aget` (advisory) | `AGET` |
-| `archetype` | From Step 1 | `developer` |
-| `domain` | Your work domain | `code_quality` |
+| `agent_name` | Your agent's name | `my-worker-agent` |
+| `instance_type` | `template` in a clone; `scripts/instantiate_template.py` sets `aget` or `AGET` in the agents it makes | `template` |
+| `template` | From Step 1 | `worker` |
+| `domain` | The template's work domain | `worker-template` |
 
 ---
 
 ## Step 4: Verify Setup
 
-Run contract tests to verify your agent is correctly configured:
+Once, a Python environment with the two packages the checks need:
+
+```bash
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
+```
+
+In every new terminal window, run the `source` line again first.
+
+Then run the contract tests in your agent's folder:
 
 ```bash
 python3 -m pytest tests/ -v
@@ -142,38 +128,35 @@ Terminals with known smooth AI CLI experiences: **iTerm2** (macOS), **Ghostty** 
 
 ## Step 6: Start Using
 
+In your agent's folder:
+
 ### With Claude Code
 
 ```bash
-cd my-agent-name
-claude code .
+claude
 ```
 
 ### With Codex CLI
 
 ```bash
-cd my-agent-name
 codex
 ```
 
 ### With Gemini CLI
 
 ```bash
-cd my-agent-name
 gemini
 ```
 
 ### With Cursor (Experimental — not validated)
 
 ```bash
-cd my-agent-name
 cursor .
 ```
 
 ### With Aider (Experimental — not validated)
 
 ```bash
-cd my-agent-name
 aider
 ```
 
@@ -272,31 +255,44 @@ Each template includes `ontology/ONTOLOGY_{archetype}.yaml` with domain concepts
 
 The recommended path for new users is to start with the **supervisor template** — it can coordinate a fleet and spin up new agents on demand.
 
+Once, a Python environment with the two packages the checks need:
+
 ```bash
-# 1. Clone the supervisor template
+python3 -m venv ~/.venvs/aget
+source ~/.venvs/aget/bin/activate
+python3 -m pip install pytest pyyaml
+```
+
+In every new terminal window, run the `source` line again first.
+
+One folder with the supervisor, the core, and the template for the first agent:
+
+```bash
+mkdir aget-framework
+cd aget-framework
 git clone https://github.com/aget-framework/template-supervisor-aget my-supervisor
+git clone https://github.com/aget-framework/aget
+git clone https://github.com/aget-framework/template-worker-aget
+```
+
+In `my-supervisor/.aget/version.json`, change `"agent_name"` to `"my-supervisor"` and keep every other line: the tests check them. Then test it:
+
+```bash
 cd my-supervisor
-
-# 2. Configure identity
-# Edit .aget/version.json: set agent_name and domain
-
-# 3. Run tests
 python3 -m pytest tests/ -v
-
-# 4. Open in your CLI tool and start the first session
-# Tell your agent: "wake up"
 ```
 
-Once the supervisor is running, create additional agents on demand:
+All tests should pass.
+
+Open your CLI agent from this same window and say "wake up". Once the supervisor is running, have it make agents, in its session:
 
 ```
-# In your supervisor session:
-/aget-create-aget worker my-task-runner
-/aget-create-aget developer my-dev-assistant
-/aget-create-aget researcher my-research-agent
+/aget-create-aget worker my-task-runner-aget
 ```
 
-The supervisor handles identity configuration, fleet registry, and handoff coordination automatically.
+An agent's name ends in `-aget` or `-AGET`; the creation script refuses any other name. For another archetype, put its name from Step 1 in place of `worker`; its template has to stand in the same folder, and the skill asks before it fetches it. Which agents pass all their own tests in this release: worker (either ending), supervisor with `-AGET`, and analyst, architect, executive, operator, researcher and reviewer with `-aget`. Agents made from advisor, consultant, developer and spec-engineer work, but 21 to 34 of their tests ask for folders and fields that the templates do not bring.
+
+The skill leads through identity, tests and the hand-over to the supervisor.
 
 **Solo practitioner?** Skip the supervisor and clone any single template directly (Step 2 above). The supervisor adds value when you coordinate multiple agents.
 
@@ -306,25 +302,26 @@ The supervisor handles identity configuration, fleet registry, and handoff coord
 
 If upgrading from v3.14.x to v3.15.0:
 
-```bash
-# Check current version
-cat .aget/version.json | jq '.aget_version'
+1. Read the current version:
 
-# Update version number
-# Edit .aget/version.json: set aget_version to "3.15.0"
+   ```bash
+   grep aget_version .aget/version.json
+   ```
 
-# BREAKING CHANGE BC-001: Backward-compatibility shim removed
-# Code that reads aget_-prefixed field names via the removed shim must be updated
-# Verify: grep -r "aget_agent_name\|aget_instance_type" scripts/ .aget/patterns/
+2. Bring the files of the release over first, then the version line: [docs/UPGRADING.md](docs/UPGRADING.md), steps 1 to 5.
+3. Breaking change BC-001: the shim that accepted field names with the prefix `aget_` is gone. Find code that still reads them:
 
-# BREAKING CHANGE BC-002: See ADOPTION_GUIDE.md for full details
+   ```bash
+   grep -rn "aget_agent_name" scripts/ .aget/patterns/
+   grep -rn "aget_instance_type" scripts/ .aget/patterns/
+   ```
 
-# Verify universal skills (32 expected for conformant templates)
-ls .claude/skills/ | wc -l
+4. Breaking change BC-002: see [ADOPTION_GUIDE.md](ADOPTION_GUIDE.md).
+5. Run the tests (the packages are in Step 4 above):
 
-# Run validation
-python3 -m pytest tests/ -v
-```
+   ```bash
+   python3 -m pytest tests/ -v
+   ```
 
 See [ADOPTION_GUIDE.md](ADOPTION_GUIDE.md) for detailed migration instructions and breaking change remediation.
 

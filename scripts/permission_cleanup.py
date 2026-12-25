@@ -75,7 +75,12 @@ def main():
             print(f"  - {p[:100]}")
         return 0
 
-    bak = SETTINGS.with_suffix(f".json.bak.{date.today().strftime('%Y%m%d')}")
+    # The first backup of a day is the original; a later run never writes over it.
+    bak = first = SETTINGS.with_suffix(f".json.bak.{date.today().strftime('%Y%m%d')}")
+    n = 2
+    while bak.exists() or bak.is_symlink():
+        bak = first.with_name(f"{first.name}.{n}")
+        n += 1
     shutil.copy2(SETTINGS, bak)
     data["permissions"]["allow"] = kept
     SETTINGS.write_text(json.dumps(data, indent=2) + "\n")

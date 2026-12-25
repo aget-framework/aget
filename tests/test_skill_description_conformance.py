@@ -84,3 +84,13 @@ def test_json_output_carries_the_defect_count(tmp_path):
     r = subprocess.run([sys.executable, str(VALIDATOR), "--descriptions", "--root", str(bad), "--json"],
                        capture_output=True, text=True)
     assert json.loads(r.stdout)["defect_count"] == 1
+
+
+def test_a_missing_package_is_not_reported_as_broken_skills(tmp_path, monkeypatch):
+    root = _tree(tmp_path, {"ok": VALID})
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    try:
+        found = V.skill_description_defects(root)
+    except ModuleNotFoundError as exc:
+        found = str(exc)
+    assert found == "PyYAML is not installed: python3 -m pip install pyyaml"

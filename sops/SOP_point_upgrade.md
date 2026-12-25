@@ -57,7 +57,7 @@ Before starting a Point_Upgrade:
 
 | Step | Action | Command/Location |
 |------|--------|------------------|
-| 1.1 | Backup current state | `git add . && git commit -m "Pre-upgrade snapshot"` |
+| 1.1 | Backup current state | `git status --short`, then `git add <file>` for each file that belongs in it, then `git commit -m "Pre-upgrade snapshot"` |
 | 1.2 | Check current version | `cat .aget/version.json` |
 | 1.3 | Run version consistency check | `python3 .aget/patterns/sync/version_consistency.py` |
 | 1.4 | Read target version CHANGELOG | `aget/CHANGELOG.md` or template CHANGELOG |
@@ -73,6 +73,8 @@ git pull origin main
 ### Phase 2: Upgrade Execution
 
 **Objective**: Update all version-bearing files (L444 Version Inventory).
+
+**The scripts come first.** The steps below change version numbers only. Before them, replace the scripts that the target release changes, as its release notes say. Otherwise the agent calls itself upgraded and keeps its old scripts; an old sign-off still commits and sends every file.
 
 #### Version-Bearing Files (L444)
 
@@ -142,8 +144,11 @@ grep -r "v3.2.1" . | grep -v migration_history | grep -v CHANGELOG
 
 **Objective**: Commit upgrade and document any issues.
 
+Look at the list before you add anything: keys and private files stay out. Add only files this upgrade changed.
+
 ```bash
-git add .
+git status --short
+git add <file> <file>
 git commit -m "chore: Upgrade to v3.3.0"
 ```
 
@@ -278,7 +283,7 @@ See [Point Upgrade Checklist Template](#checklist-template) in prior internal au
 ## Pre-Upgrade
 - [ ] Read CHANGELOG for v3.3.0
 - [ ] Check for breaking changes
-- [ ] Backup: `git add . && git commit -m "Pre-upgrade snapshot"`
+- [ ] Backup: `git status --short`, then `git add <file>` for each file that belongs in it, then `git commit -m "Pre-upgrade snapshot"`
 - [ ] Run: `python3 .aget/patterns/sync/version_consistency.py`
 
 ## Upgrade Execution (L444)

@@ -188,3 +188,19 @@ class TestListTemplates:
         """Should return empty list for non-existent path."""
         templates = list_templates(tmp_path / "nonexistent")
         assert templates == []
+
+
+class TestPersona:
+    """Templates that name their archetype in identity.json test an agent for a persona in version.json."""
+
+    @pytest.mark.parametrize("archetype, given, expected", [
+        ("Analyst", None, "analyst"), ("Analyst", "Data reader", "Data reader"), (None, None, None), (None, "Data reader", None)])
+    def test_persona_in_version_json(self, temp_framework, archetype, given, expected):
+        template = temp_framework / "template-worker-aget"
+        if archetype:
+            identity = template / ".aget" / "identity.json"
+            identity.write_text(json.dumps({**json.loads(identity.read_text()), "archetype": archetype}))
+        agent = temp_framework / "my-first-aget"
+        results = TemplateInstantiator(template, "my-first-aget", agent).instantiate(persona=given)
+        assert results["success"], results["error"]
+        assert json.loads((agent / ".aget" / "version.json").read_text()).get("persona") == expected
