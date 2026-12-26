@@ -10,9 +10,9 @@
 
 **Latest Release**: See https://github.com/aget-framework/aget/releases
 
-**Release Cadence**: Monthly minor releases (target)
+**Release Cadence**: No fixed schedule; a release is published when its changes are ready
 
-**Next Release**: Check GitHub Milestones for planning
+**Next Release**: No date is promised. The repository's milestones cover past releases only. Release notes are published at https://github.com/aget-framework/aget/releases
 
 ---
 
@@ -23,7 +23,7 @@
 | Type | Format | Frequency | Announcement |
 |------|--------|-----------|--------------|
 | **Major** | vX.0.0 | Rare (breaking changes needed) | Comprehensive |
-| **Minor** | vX.Y.0 | Monthly (target) | Standard |
+| **Minor** | vX.Y.0 | When the changes are ready; no fixed schedule | Standard |
 | **Patch** | vX.Y.Z | As needed (bug fixes) | Minimal |
 
 ---
@@ -84,9 +84,9 @@ Before announcement:
 
 ## Release Cadence
 
-### Target Schedule
+### Schedule
 
-**Minor Releases**: 1st week of each month
+**Minor Releases**: No fixed schedule; published when the changes are ready
 **Patch Releases**: As needed (bug fixes)
 
 ### Actual History
@@ -97,7 +97,7 @@ Before announcement:
 | Nov 2025 | v2.11.0 | v2.10.0 | Delayed (capability architecture) |
 | Oct 2025 | v2.10.0 | v2.7-2.9 | Rapid iteration (private→public) |
 
-**Reality**: Early framework releases (v2.0-v2.10) were rapid iteration. v2.11.0+ follows monthly cadence.
+**Reality**: Early framework releases (v2.0-v2.10) were rapid iteration. No fixed release schedule is promised.
 
 See [VERSION_HISTORY.md](VERSION_HISTORY.md) for complete timeline.
 
@@ -143,15 +143,11 @@ Add to your RSS reader for automatic notifications.
 
 ---
 
-### Milestones & Roadmap
+### Upcoming Releases
 
-**Upcoming Releases**:
-- GitHub Milestones: https://github.com/aget-framework/aget/milestones
-- Shows planned features per version
-
-**Long-Term Roadmap**:
-- See aget/ README.md "Roadmap" section
-- Strategic direction (quarterly/annual)
+- No date is promised for any upcoming release.
+- The two milestones of this repository (v3.2.0 and v3.3.0) belonged to releases of January 2026 and are closed; milestones are not used for planning.
+- Release notes are published at https://github.com/aget-framework/aget/releases
 
 ---
 
@@ -178,8 +174,8 @@ Add to your RSS reader for automatic notifications.
 ### Bug Fixes
 
 **Priority Levels**:
-- **Critical** (security, data loss): Immediate patch release
-- **High** (broken functionality): Next patch release (within week)
+- **Critical** (security, data loss): Patch release
+- **High** (broken functionality): Next patch release
 - **Medium** (degraded experience): Next minor release
 - **Low** (cosmetic, edge cases): Backlog (future release)
 
@@ -192,13 +188,11 @@ Add to your RSS reader for automatic notifications.
 **Feature Requests**:
 1. File issue with "enhancement" label
 2. Describe use case and benefit
-3. Framework team evaluates for roadmap
-4. If accepted, added to milestone
-5. Implemented and released per schedule
+3. The maintainer evaluates the request as time permits
+4. If accepted, the maintainer says so on the issue
+5. May be implemented in a later release; no date is promised
 
-**Timeline**: Feature requests typically 1-3 months (depends on scope, priority)
-
-**Transparency**: Issue labels show status (planned, in-progress, released)
+**Timeline**: No timeline is promised; it depends on scope, priority and the maintainer's availability
 
 ---
 
@@ -341,14 +335,13 @@ python3 -m pytest tests/ -v
 
 3. **Discuss**: Community/maintainers may ask questions
 
-4. **Prioritization**: Maintainers evaluate and add to milestone
+4. **Prioritization**: The maintainer reviews the request as time permits and comments on the issue when a decision is made; no response time is promised
 
 ### What Happens Next
 
 **Accepted**:
-- Added to milestone (e.g., "v2.12.0")
-- Issue status: `planned`
-- Timeline: When milestone scheduled
+- The maintainer says so on the issue
+- Timeline: no date is promised
 
 **Under Consideration**:
 - Issue status: `needs discussion`
@@ -367,14 +360,7 @@ python3 -m pytest tests/ -v
 
 **Latest Release**: Full support (bug fixes, patches)
 
-**Previous Minor** (vX.Y-1.Z): Security fixes only
-
-**Older Releases**: No active support (upgrade recommended)
-
-**Example**:
-- v3.9.x: Full support
-- v3.8.x: Security fixes
-- v3.7.x and earlier: No support
+**Older Releases**: No support and no security fixes (upgrade recommended)
 
 ---
 
