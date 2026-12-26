@@ -332,10 +332,9 @@ description: >
   how to report and what response to expect, and GitHub's private
   vulnerability reporting is enabled there.
 rationale: >
-  A public issue is the wrong place for a vulnerability: it discloses
-  the problem before a fix exists. A published policy with a private
-  route is the common practice and what public security scorecards
-  check for.
+  A public issue is the wrong place for a vulnerability that is not yet
+  public: it can disclose the problem before a fix is available. A published policy gives
+  reporters a documented private route.
 evidence:
   - "Principal ruling, recorded in the framework's requirements ledger, 2026-09-26"
 fit_criterion: >
