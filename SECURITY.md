@@ -22,9 +22,13 @@ are not sure whether a problem is already known, report it privately.
 
 ## What to expect
 
-- We aim to acknowledge a report within **7 days**.
-- We will tell you whether we accept it as a vulnerability, and keep you informed while a fix is prepared.
-- We will credit you in the release notes unless you ask us not to.
+- This project has one maintainer. The maintainer aims to acknowledge a report within **7 days**; no
+  response time is guaranteed.
+- The maintainer aims to tell you whether the report is accepted as a security issue and, if a fix or
+  workaround is planned, to post updates on the advisory while the work goes on. No fix date is promised.
+- If your report leads to a released fix or workaround and you ask for credit, in your report or on the
+  advisory before the release, the maintainer will credit you in the release notes under the name or
+  handle you choose.
 
 ## Supported versions
 
