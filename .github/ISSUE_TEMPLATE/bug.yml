@@ -8,6 +8,11 @@ body:
       value: |
         Thank you for reporting a bug. Please provide enough detail so we can reproduce and fix the issue.
 
+        > **Do not include personal, health, legal, financial or confidential information** — names, email
+        > addresses, account numbers, credentials, medical or legal details — in this issue. Issues are public, and
+        > edits do not erase earlier versions. To report a security problem, use the repository's
+        > **Security** tab → **Report a vulnerability**, not an issue.
+
   - type: textarea
     id: description
     attributes:
