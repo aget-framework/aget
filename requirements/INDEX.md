@@ -11,7 +11,7 @@
 | Domain | File | Requirements | Status | Date |
 |--------|------|:----------:|--------|------|
 | **CORE** | [REQ-CORE_critical_foundations.md](REQ-CORE_critical_foundations.md) | 11F + 5Q | proposed | 2026-09-26 |
-| GOV | [REQ-GOV_agent_governance.md](REQ-GOV_agent_governance.md) | 7F + 4Q | proposed | 2026-09-26 |
+| GOV | [REQ-GOV_agent_governance.md](REQ-GOV_agent_governance.md) | 8F + 4Q | proposed | 2026-09-26 |
 | REL | [REQ-REL_release_quality.md](REQ-REL_release_quality.md) | 10F + 4Q | proposed | 2026-09-26 |
 | INT | [REQ-INT_principal_agent_interaction.md](REQ-INT_principal_agent_interaction.md) | 4F + 2Q | proposed | 2026-09-26 |
 | IAC | [REQ-IAC_inter_agent_communication.md](REQ-IAC_inter_agent_communication.md) | 2F + 0Q | proposed | 2026-09-26 |
