@@ -1,13 +1,24 @@
 name: Enhancement Request
 description: Suggest an improvement to an existing AGET framework feature
 title: "[enhancement] "
-labels: ["type:enhancement"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
         Thank you for suggesting an improvement to the AGET framework.
         Please fill out the sections below so we can evaluate and prioritize your request.
+
+        > **Do not include personal, health, legal, financial or confidential information** — names, email
+        > addresses, account numbers, credentials, private logs, medical or legal details — in this issue. Issues are public, and
+        > edits do not erase earlier versions. **Do not open an issue** for a security problem that is not yet
+        > public, or for a new way (one that the [release notes](https://github.com/aget-framework/aget/releases)
+        > do not already describe) in which an AGET script, skill, guide or template instruction could lose,
+        > overwrite or send out your files, or a password or key. Use
+        > [Report a vulnerability](https://github.com/aget-framework/aget/security/advisories/new) instead (also
+        > under the **Security and quality** tab; see the
+        > [security policy](https://github.com/aget-framework/aget/security/policy)). If you are not sure
+        > whether a problem is already known, report it privately.
 
   - type: textarea
     id: description

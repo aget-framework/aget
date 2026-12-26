@@ -323,6 +323,29 @@ originator: principal
 ```
 
 ```yaml
+id: REQ-GOV-F-008
+title: "A Private Way to Report Security Problems"
+type: functional
+description: >
+  Outsiders can report a security problem in the public framework
+  privately. The core repository publishes a security policy that says
+  how to report and what response to expect, and GitHub's private
+  vulnerability reporting is enabled there.
+rationale: >
+  A public issue is the wrong place for a vulnerability that is not yet
+  public: it can disclose the problem before a fix is available. A published policy gives
+  reporters a documented private route.
+evidence:
+  - "Principal ruling, recorded in the framework's requirements ledger, 2026-09-26"
+fit_criterion: >
+  The core repository's main branch carries a security policy file, and
+  GitHub reports private vulnerability reporting enabled for it.
+priority: P1
+status: proposed
+originator: principal
+```
+
+```yaml
 id: REQ-GOV-Q-003
 title: "Authority Citations Verified at Entry and Reuse"
 type: quality

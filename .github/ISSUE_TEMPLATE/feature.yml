@@ -1,13 +1,24 @@
 name: Feature Request
 description: Propose a new feature for the AGET framework
 title: "[feature] "
-labels: ["type:feature"]
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
         Thank you for proposing a new feature. New features go through the AGET governance process:
         proposal, review, and approval before implementation.
+
+        > **Do not include personal, health, legal, financial or confidential information** — names, email
+        > addresses, account numbers, credentials, private logs, medical or legal details — in this issue. Issues are public, and
+        > edits do not erase earlier versions. **Do not open an issue** for a security problem that is not yet
+        > public, or for a new way (one that the [release notes](https://github.com/aget-framework/aget/releases)
+        > do not already describe) in which an AGET script, skill, guide or template instruction could lose,
+        > overwrite or send out your files, or a password or key. Use
+        > [Report a vulnerability](https://github.com/aget-framework/aget/security/advisories/new) instead (also
+        > under the **Security and quality** tab; see the
+        > [security policy](https://github.com/aget-framework/aget/security/policy)). If you are not sure
+        > whether a problem is already known, report it privately.
 
   - type: textarea
     id: description
