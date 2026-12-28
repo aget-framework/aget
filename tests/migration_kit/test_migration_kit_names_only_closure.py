@@ -12,6 +12,11 @@ real member.
 
 Five of the six tests fail by assertion on the v3.40.0 kit; `test_a_path_the_release_does_not_hold_is_not_added`, the
 fifth in run order, is a control that passes on both kits.
+
+The last three tests are for v3.41. At v3.40.1 the plan recorded the three names only when the release itself delivers one
+of the two names-only files; when such a file is reached through another file, the three names were lost from the plan
+(nothing was installed wrongly). The first two of the three fail by assertion on the v3.40.1 kit; the third is a control
+that passes on both.
 """
 import importlib.util
 import subprocess
@@ -147,3 +152,43 @@ def test_the_upgrade_plan_of_a_member_without_the_four_files_adds_none_of_them(p
     assert not any(i.get("why") == "import closure" for i in plan["items"])
     assert set(SESSION) <= set(plan["closure_named_not_installed"])
     assert "scripts/check_compatibility.py" not in plan["closure_named_not_installed"]   # never reached, so never named
+
+
+def member_for(world, monkeypatch, name, delivered):
+    """A template that already held the two names-only files at the previous release, unchanged at the target, so they are
+    not in the payload; `delivered` is what the target release adds. Returns the plan of a member without any of them."""
+    tmp, _, _ = world
+    held = {k: v for k, v in TEMPLATE_V2.items() if k != "scripts/other.py"}
+    make_repo(tmp, name, {"README.md": "t\n"} | TEMPLATE_SHIPPED | held, delivered)
+    monkeypatch.setattr(PL.L, "usable_template", lambda *args: (name, "fixture"))
+
+
+def test_names_reached_through_another_file_are_in_the_plan(plan_env, world, monkeypatch):
+    """CAP-MIG-021: `scripts/sync_checker.py` is reached through a delivered file; the plan still records its three names."""
+    member_for(world, monkeypatch, "template-indirect", {"scripts/other.py": 'p = Path("scripts/sync_checker.py")\n'})
+    plan = PL.plan_receiver("member", str(plan_env))
+    paths = {i["path"]: i for i in plan["items"]}
+    assert paths["scripts/sync_checker.py"]["closure"] is True          # reached, not delivered: the case under test
+    assert not paths.keys() & set(FOUR)
+    assert plan["closure_named_not_installed"] == sorted(SESSION)
+
+
+def test_names_in_the_test_file_reached_through_another_file_are_in_the_plan(plan_env, world, monkeypatch):
+    """CAP-MIG-021: the same, with the names-only test file as the file that is reached."""
+    member_for(world, monkeypatch, "template-indirect-test",
+               {"scripts/other.py": 'p = Path("tests/test_sync_checker_weak_hash_b324.py")\n'})
+    plan = PL.plan_receiver("member", str(plan_env))
+    paths = {i["path"]: i for i in plan["items"]}
+    assert paths["tests/test_sync_checker_weak_hash_b324.py"]["closure"] is True
+    assert "scripts/sync_checker.py" not in paths                       # so the names can only come from the test file
+    assert not paths.keys() & set(FOUR)
+    assert plan["closure_named_not_installed"] == sorted(SESSION)
+
+
+def test_no_names_are_recorded_when_neither_names_only_file_is_reached(plan_env, world, monkeypatch):
+    """CAP-MIG-021 (control, passes on the v3.40.1 kit too): the release holds both files, but nothing leads to them."""
+    member_for(world, monkeypatch, "template-unreached", {"scripts/other.py": "x = 1\n"})
+    plan = PL.plan_receiver("member", str(plan_env))
+    paths = {i["path"] for i in plan["items"]}
+    assert "scripts/other.py" in paths and not paths & (set(PL.NAMES_ONLY) | set(FOUR))
+    assert plan["closure_named_not_installed"] == []

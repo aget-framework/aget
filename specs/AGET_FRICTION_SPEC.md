@@ -1,21 +1,21 @@
 # AGET_FRICTION_SPEC
 
-**Version**: 1.1.0
+**Version**: 1.1.1
 **Status**: Active (canonical promotion 2026-07-04, v3.25 C-25-22; graduated from private draft v0.2.0; v1.1.0 adds local-first fleet harvest for v3.39.0)
 **Created**: 2026-06-21
-**Updated**: 2026-12-06 (v1.1.0 — tightened CAP-FRIC-005 (template wiring, sorting skill); added CAP-FRIC-007 Local-first fleet harvest; names the one ledger. Earlier: 2026-06-24 v0.2.0 added CAP-FRIC-006 Triage-by-value)
+**Updated**: 2026-12-27 (v1.1.1 — the maintainers' private lesson numbers removed; no requirement changed. Earlier: 2026-12-06 v1.1.0 — tightened CAP-FRIC-005 (template wiring, sorting skill); added CAP-FRIC-007 Local-first fleet harvest; names the one ledger. Earlier: 2026-06-24 v0.2.0 added CAP-FRIC-006 Triage-by-value)
 **Author**: aget-framework
 **Governing Project**: prior internal authoring plan (prior authoring project)
 **Serves Goal**: GOAL-FRICTION-CONVERGENCE
-**Evidence basis**: L147 (it-consultant), L656 + L669 (supervisor, source-verified), L1111, L467, L1127 (triage-not-elimination; preserve-pole)
+**Evidence basis**: the maintainers' own field records, from an it-consultant agent and, checked at source, from a supervisor agent, including the case for sorting friction before removing any and for keeping healthy friction
 
-> **Forward-validation gate (L1113) — SATISFIED 2026-07-04**: the 1.0.0 label was withheld until the hook shipped and a non-author agent inherited capture. Evidence: **H-FPC-001b PASS** (supervisor non-author run: INHERIT PASS, SELFTEST PASS, CAPTURE PASS via the stdin contract), re-confirmed locally at promotion (trio PASS 2026-07-04). Value-class placement per the validator caveat: the capture surface stamps `value-class: owed` (the CAP-FRIC-006-04 ambiguity fail-safe) at emit; triage refines at harvest — capture never pre-classifies `avoidable`.
+> **Forward-validation gate — SATISFIED 2026-07-04**: the 1.0.0 label was withheld until the hook shipped and a non-author agent inherited capture. Evidence: **H-FPC-001b PASS** (supervisor non-author run: INHERIT PASS, SELFTEST PASS, CAPTURE PASS via the stdin contract), re-confirmed locally at promotion (trio PASS 2026-07-04). Value-class placement per the validator caveat: the capture surface stamps `value-class: owed` (the CAP-FRIC-006-04 ambiguity fail-safe) at emit; triage refines at harvest — capture never pre-classifies `avoidable`.
 
 ---
 
 ## Purpose
 
-Define the framework contract for **friction handling** — capturing, harvesting, remediating, and propagating the workflow-friction events agents experience — so that any AGET inherits friction recording by default rather than building it per-agent. The single most-developed friction instrument today is gitignored-runtime-only on one agent (capture = 1/36, source-verified); that is **non-propagating by construction (L1111)**. This spec is the propagation surface.
+Define the framework contract for **friction handling** — capturing, harvesting, remediating, and propagating the workflow-friction events agents experience — so that any AGET inherits friction recording by default rather than building it per-agent. The single most-developed friction instrument today is gitignored-runtime-only on one agent (capture = 1/36, source-verified); that is **non-propagating by construction**. This spec is the propagation surface.
 
 ## Scope
 
@@ -26,7 +26,7 @@ Define the framework contract for **friction handling** — capturing, harvestin
 | Template-shippability **and wiring** of the capture mechanism | Specific issue-tracker routing (governed by AGET_ISSUE_GOVERNANCE_SPEC) |
 | **Fleet-wide friction harvest by the fleet's supervisor, inside the principal's own fleet** (CAP-FRIC-007) | |
 
-## Two-level framing (L742)
+## Two-level framing
 
 - **Requirement (human level)**: "friction the agent hits should resolve to structure, not silently recur."
 - **Specification (contract level)**: the CAP-FRIC requirements below, each testable.
@@ -39,11 +39,11 @@ Define the framework contract for **friction handling** — capturing, harvestin
 |------|------------|
 | **Friction event** | A workflow-friction occurrence (permission prompt, harness gate, tooling stall, repeated manual step) handed over via a friction marker. |
 | **Friction marker** | A principal-typed prefix declaring a friction event (e.g., `note friction:`, `record friction:`). |
-| **Structure-at-declaration** (L147) | Converting a remediation into durable structure (settings rule / guard / tracked script / spec) at the moment friction is declared. |
+| **Structure-at-declaration** | Converting a remediation into durable structure (settings rule / guard / tracked script / spec) at the moment friction is declared. |
 | **Owed-ledger entry** | An explicitly-recorded friction that is not yet remediated — a tracked debt, not a silent drop. |
-| **Capture choke-point** (L669) | The capture+persistence boundary where a friction event is silently dropped if the marker is missed. |
-| **Friction value-class** (L1127) | The triage classification of a captured friction by its value: **avoidable** (extraneous workflow friction — eligible for remediation), **structural-healthy** (a deliberate compensating control / Healthy Friction — to be PRESERVED and calibrated, not removed; ontology `aget:concept/HealthyFriction` C1066), or **owed** (deferred, tracked). |
-| **Triage-by-value** (L1127) | Classifying a captured friction into a value-class *before* remediation applies — the "classify-before-reduce" hinge (ontology `aget:concept/FrictionTriage` C1069). |
+| **Capture choke-point** | The capture+persistence boundary where a friction event is silently dropped if the marker is missed. |
+| **Friction value-class** | The triage classification of a captured friction by its value: **avoidable** (extraneous workflow friction — eligible for remediation), **structural-healthy** (a deliberate compensating control / Healthy Friction — to be PRESERVED and calibrated, not removed; ontology `aget:concept/HealthyFriction` C1066), or **owed** (deferred, tracked). |
+| **Triage-by-value** | Classifying a captured friction into a value-class *before* remediation applies — the "classify-before-reduce" hinge (ontology `aget:concept/FrictionTriage` C1069). |
 | **Capture file** | `sessions/friction_captures.md` — a member's own record of marked friction reports, each with its text, under a durable member-local capture ID. Written only by the capture hook and the sorting command. |
 | **Capture ID** | The durable member-local identifier a capture receives when it is recorded; the key that joins a capture to its decisions. |
 | **Decision log** | `.aget/logs/friction_ledger.jsonl` — the member's reviewed decisions (value-class, root-cause code, mitigation and reach flags), one revisioned record per capture ID. Together with the capture file it is the **one ledger** of CAP-FRIC-007-05. |
@@ -59,8 +59,8 @@ Define the framework contract for **friction handling** — capturing, harvestin
 
 ### CAP-FRIC-001 — Capture (structural, not attention-dependent)
 
-- **CAP-FRIC-001-01**: The system SHALL capture a friction event the instant its marker is submitted, independent of whether the assistant remembers to transcribe it (structural per L656/L669).
-- **CAP-FRIC-001-02**: Marker matching SHALL be **recall-biased** — a dropped capture is invisible (worst failure mode); an over-capture is cleaned cheaply at harvest. Marker matching SHALL tolerate verb variation (note/record/capture/log) and minor noun typos (L669 addendum).
+- **CAP-FRIC-001-01**: The system SHALL capture a friction event the instant its marker is submitted, independent of whether the assistant remembers to transcribe it (structural capture).
+- **CAP-FRIC-001-02**: Marker matching SHALL be **recall-biased** — a dropped capture is invisible (worst failure mode); an over-capture is cleaned cheaply at harvest. Marker matching SHALL tolerate verb variation (note/record/capture/log) and minor noun typos.
 - **CAP-FRIC-001-03**: The capture mechanism SHALL retain a verb prefix that prevents self-capture of quoted friction text (the over-count case).
 - **CAP-FRIC-001-04**: The assistant SHALL remain the backstop — whether or not the automated capture fires, the friction SHALL land in the ledger (no regex catches arbitrary deviation).
 
@@ -75,8 +75,8 @@ Define the framework contract for **friction handling** — capturing, harvestin
 
 ### CAP-FRIC-003 — Harvest (analyze → cluster → dedup)
 
-- **CAP-FRIC-003-01**: Harvest SHALL cluster `status: new` entries by root cause and rank by leverage (frequency × reach × unmitigated-share × within-reach) per L656.
-- **CAP-FRIC-003-02**: Harvest SHALL dedup against open issues **before** filing — dedup is non-optional even for high-recurrence findings (recurrence proves salience, not absence-of-issue; L669).
+- **CAP-FRIC-003-01**: Harvest SHALL cluster `status: new` entries by root cause and rank by leverage (frequency × reach × unmitigated-share × within-reach).
+- **CAP-FRIC-003-02**: Harvest SHALL dedup against open issues **before** filing — dedup is non-optional even for high-recurrence findings (recurrence proves salience, not absence-of-issue).
 
 **V-FRIC-003**: a harvest run on a ledger whose sole entry duplicates an open issue SHALL produce 0 new filings and mark the entry `dedup #N` (legacy ledger) or record its decision with cause code `dedup-N` (S1 capture).
 
@@ -84,7 +84,7 @@ Define the framework contract for **friction handling** — capturing, harvestin
 
 > **Pipeline position**: CAP-FRIC-006 logically precedes CAP-FRIC-004; it is numbered 006 to preserve existing CAP-FRIC-004/005 references. Order: capture(001) → persist(002) → harvest(003) → **triage(006)** → remediate(004) → propagate(005).
 
-**Why** (L1127): friction reduction is a *triage* problem, not an *elimination* problem. AGET deliberately installs **healthy friction** — compensating controls such as authority-expanding edit prompts, the public-push window (L735), and STRUCTURAL skill routing (D71). A remediation contract that treats *all* captured friction as avoidable would route these toward removal, making the friction-handling mechanism an **erosion vector** for the controls it should protect. Triage is the gate that prevents this.
+**Why**: friction reduction is a *triage* problem, not an *elimination* problem. AGET deliberately installs **healthy friction** — compensating controls such as authority-expanding edit prompts, the public-push window, and STRUCTURAL skill routing (D71). A remediation contract that treats *all* captured friction as avoidable would route these toward removal, making the friction-handling mechanism an **erosion vector** for the controls it should protect. Triage is the gate that prevents this.
 
 - **CAP-FRIC-006-01**: Before CAP-FRIC-004 remediation applies, every harvested friction SHALL be classified by **value-class** ∈ {avoidable, structural-healthy, owed}. (Mirrors the close-session 3-way classification, CAP-SESSION-013-D / R-CLOSE-018.)
 - **CAP-FRIC-006-02**: A friction classified **structural-healthy** SHALL NOT be routed to CAP-FRIC-004 remediation-to-removal. Its only valid responses are **calibration** (adjust the control's threshold) or **affirmation** (record why it is kept). Treating a structural-healthy event as remediation-debt is PROHIBITED.
@@ -95,16 +95,16 @@ Define the framework contract for **friction handling** — capturing, harvestin
 
 ### CAP-FRIC-004 — Remediate (structure-at-declaration | owed)
 
-- **CAP-FRIC-004-01**: Following triage (CAP-FRIC-006), a friction classified **avoidable** SHALL resolve to either (a) structure-at-declaration (settings rule / guard / tracked script / spec) OR (b) an explicitly-owed ledger entry. Advisory-only mitigation is PROHIBITED as a terminal state (it is structural recurrence, L656/L490/L563). A friction classified **structural-healthy** is out of CAP-FRIC-004 scope per CAP-FRIC-006-02.
+- **CAP-FRIC-004-01**: Following triage (CAP-FRIC-006), a friction classified **avoidable** SHALL resolve to either (a) structure-at-declaration (settings rule / guard / tracked script / spec) OR (b) an explicitly-owed ledger entry. Advisory-only mitigation is PROHIBITED as a terminal state (it is structural recurrence). A friction classified **structural-healthy** is out of CAP-FRIC-004 scope per CAP-FRIC-006-02.
 - **CAP-FRIC-004-02**: When the remediation is in-reach and in the agent's own write-scope, fixing at source SHALL be preferred over filing.
 
 **V-FRIC-004**: no `status: new` entry remains after harvest without either a structure artifact reference or an `owed` marker.
 
 ### CAP-FRIC-005 — Propagate (template-shippable, NOT gitignored)
 
-- **CAP-FRIC-005-01**: The capture mechanism SHALL be **template-shippable** — it SHALL NOT be gitignored-runtime-only. (This is the L1111 root fix: a structural fix in a non-propagating location is single-agent, not fleet.)
-- **CAP-FRIC-005-02**: Propagation SHALL use ≥2 channels (template + spec; AGENTS.md row where applicable) per L467 (single-point docs = discovery lottery).
-- **CAP-FRIC-005-03**: Enforcement SHALL degrade gracefully off-Claude harnesses (governance ports, enforcement degrades to advisory; L1104/L474–476).
+- **CAP-FRIC-005-01**: The capture mechanism SHALL be **template-shippable** — it SHALL NOT be gitignored-runtime-only. (This fixes the propagation failure: a structural fix in a non-propagating location is single-agent, not fleet.)
+- **CAP-FRIC-005-02**: Propagation SHALL use ≥2 channels (template + spec; AGENTS.md row where applicable) because single-point docs are a discovery lottery.
+- **CAP-FRIC-005-03**: Enforcement SHALL degrade gracefully off-Claude harnesses (governance ports, enforcement degrades to advisory).
 - **CAP-FRIC-005-04** *(added v1.1.0; Ubiquitous)*: Every template SHALL ship the capture hook **wired** in its harness settings and SHALL ship the sorting skill. The presence of the capture script without a settings entry that calls it is **non-conformant** — a script no event calls captures nothing, and the earlier presence-only V-test read as met while 0 of 13 templates captured.
 - **CAP-FRIC-005-05** *(added v1.1.0; Conditional)*: IF a template or member already wires a different handler for the same harness event THEN the owner SHALL review it before adoption, and the adopter SHALL NOT overwrite it silently or install two capture handlers for one event.
 
@@ -131,17 +131,17 @@ Define the framework contract for **friction handling** — capturing, harvestin
 
 ## Requirements traceability
 
-| CAP | Requirement (human level, L742) | Evidence |
+| CAP | Requirement (human level) | Evidence |
 |-----|----------------------------------|----------|
-| CAP-FRIC-001 | friction never silently dropped | L669 (capture choke-point) |
-| CAP-FRIC-002 | friction is durable + auditable | L669 |
-| CAP-FRIC-003 | friction analyzed by leverage, deduped | L656 |
-| CAP-FRIC-006 | healthy friction is preserved, not eliminated — classify before reduce | L1127, Healthy Friction (GOVERNANCE_PRINCIPLES.md), R-CLOSE-018 |
-| CAP-FRIC-004 | friction becomes structure, not recurrence (for *avoidable* friction) | L147 |
-| CAP-FRIC-005 | friction handling reaches every agent — wired and sortable, not merely present | L1111, L467, L1104 |
-| CAP-FRIC-007 | an outside principal's own fleet records, sorts and reviews its friction locally; the ranked review reaches the principal; nothing leaves by default; an unreadable member is never a zero | L1127, L669 |
+| CAP-FRIC-001 | friction never silently dropped | maintainers' own field record: capture choke-point |
+| CAP-FRIC-002 | friction is durable + auditable | maintainers' own field record |
+| CAP-FRIC-003 | friction analyzed by leverage, deduped | maintainers' own field record |
+| CAP-FRIC-006 | healthy friction is preserved, not eliminated — classify before reduce | maintainers' own field record: triage-by-value; Healthy Friction (GOVERNANCE_PRINCIPLES.md), R-CLOSE-018 |
+| CAP-FRIC-004 | friction becomes structure, not recurrence (for *avoidable* friction) | maintainers' own field record: structure-at-declaration |
+| CAP-FRIC-005 | friction handling reaches every agent — wired and sortable, not merely present | maintainers' own field record: non-propagating capture, multi-channel propagation, enforcement degrades to advisory |
+| CAP-FRIC-007 | an outside principal's own fleet records, sorts and reviews its friction locally; the ranked review reaches the principal; nothing leaves by default; an unreadable member is never a zero | maintainers' own field record: triage-by-value, capture choke-point |
 
-## Theoretical basis (L332)
+## Theoretical basis
 
 - **Stigmergy** (Grasse; ontology `aget:concept/Stigmergy` C031): the ledger is the shared trace coordinating remediation across sessions.
 - **Poka-yoke** (Shingo): structural capture is mandatory friction-proofing at the error-prone step; CAP-FRIC-006's structural-healthy class IS poka-yoke friction — to be preserved, not removed.
@@ -177,9 +177,10 @@ Define the framework contract for **friction handling** — capturing, harvestin
 | Version | Date | Changes |
 |---------|------|---------|
 | 0.1.0 | 2026-06-21 | Initial DRAFT — CAP-FRIC-001..005 (capture / persist / harvest / remediate / propagate). prior authoring project Gate 1. |
-| 0.2.0 | 2026-06-24 | Added **CAP-FRIC-006 Triage-by-value** (+ value-class / triage-by-value definitions, V-FRIC-006, traceability row, desirable-difficulties theoretical basis); amended CAP-FRIC-004-01 to gate on `avoidable` class. Still DRAFT per L1113 forward-validation gate (no version advance to 1.0.0 until hook ships + ≥1 agent inherits capture). |
+| 0.2.0 | 2026-06-24 | Added **CAP-FRIC-006 Triage-by-value** (+ value-class / triage-by-value definitions, V-FRIC-006, traceability row, desirable-difficulties theoretical basis); amended CAP-FRIC-004-01 to gate on `avoidable` class. Still DRAFT per the forward-validation gate (no version advance to 1.0.0 until hook ships + ≥1 agent inherits capture). |
 | 1.0.0 | 2026-07-04 | Canonical promotion (v3.25): forward-validation gate satisfied; OQ-3 resolved (fixed enum). |
 | 1.1.0 | 2026-12-06 | **CAP-FRIC-005 tightened**: -04 (the capture hook SHALL be wired and the sorting skill shipped in every template), -05 (existing handlers reviewed, never silently overwritten), V-FRIC-005 now per template on a fresh instance. **CAP-FRIC-007 Local-first fleet harvest added** (-01 local first, -02 supervisor harvest, -03 principal review, -04 upstream opt-in, -05 one ledger, -06 identity and idempotence, -07 completeness and custody, -08 pending stays visible; V-FRIC-007). Scope: supervisor harvest moves in; cross-fleet merge stays out. Definitions: capture file, capture ID, decision log, legacy ledger, member inventory, custody record. Assumption log and OQ-4, OQ-5 added. Delta staged 2026-10-28; applied through `/aget-enhance-spec` for v3.39.0. |
+| 1.1.1 | 2026-12-27 | Editorial: the maintainers' private lesson numbers removed. No requirement or validation test added, removed or changed. |
 
 
-*AGET_FRICTION_SPEC v1.1.0 — "Friction becomes structure, or an owed debt, or — if it is the way — it is kept. Never a silent drop, never a blind removal."*
+*AGET_FRICTION_SPEC v1.1.1 — "Friction becomes structure, or an owed debt, or — if it is the way — it is kept. Never a silent drop, never a blind removal."*

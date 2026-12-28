@@ -831,7 +831,7 @@ If you see these patterns, STOP and run full validation:
 
 ### Lesson Learned (L430)
 
-v3.1.0 template-spec-engineer-aget contained proprietary client name "Law Insider" in:
+v3.1.0 template-spec-engineer-aget contained a client company's proprietary name in:
 - README.md (user-facing!)
 - Session history files
 - Git commit history

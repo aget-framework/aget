@@ -28,6 +28,48 @@ Proposal: SP-008
 
 When this skill is invoked:
 
+### Options on the line
+
+The line may carry any of these, in any order. An option changes only what is said here; every other step and field stays.
+
+A line that starts with `after` means: finish the work this session was already asked to do, then close. If that work cannot be finished (the next step needs the person or someone else, or a repair you tried has failed; that it takes long is no reason), say so in the closing message and close anyway. If the line names an event (`after the push, ...`) that has not happened and is not yours to do, do not close yet and commit nothing: say in one line what is awaited, what is saved but not committed, and that the close line without `after` closes at once. A run this session started itself (a test, a build) is its own work: wait for it.
+
+Match each option as typed. A full stop, comma or back-tick stuck to an option, to its number or to the end of the line is punctuation, not part of an option. An option given twice counts once; for `--time-box` the last number counts.
+
+#### `--time-box M`
+M is a ceiling in wall-clock minutes on the close itself.
+- The close begins at its own first action. Read the clock then, and again just before you write the closing message, with the `date` command added to a call you already make (`date && ...` in front of wind-down, `... && date` behind the commit), or in a call of its own where your folder forbids, refuses or checks joined commands or where a quick win comes before that first call. Never invent a reading. Time before the close begins, such as other work the line was queued behind, is not counted.
+- Keep enough time for the required parts: wind-down with its telemetry call (where that script exists), session note, what the other options ask for, commit. Start a quick win only if it fits in the time left beside them; it runs at its place in Phase 1, before wind-down, so that the note names it and the one commit holds it.
+- Give a command that can run long a time limit that fits what is left. Wind-down, its telemetry call and the commit are required parts: their limit only stops a hang. A check that did not finish is reported as "not run", never as passed.
+- M never removes a required part. If the required parts take longer than M, finish them and say by how much and why. `--time-box 0` is allowed and means the same.
+- M is not a target. Finish early when the work is done.
+- If no number follows `--time-box`, apply no time box, show no `Time box:` line, and say in the message that it had no number. Never invent one.
+- Add this line to the closing message, once, under `- Session:`, with the clock readings:
+  `- Time box: M min · used U min (HH:MM–HH:MM) · kept`
+  or, when over: `- Time box: M min · used U min (HH:MM–HH:MM) · over by K min: <cause>`
+  If your copy of this skill stores the closing message in the session note before the commit, leave this line out of the stored copy.
+
+#### `--retro`
+Show a short retrospective in the closing message, and keep the same text in the session note. In the note, each heading stands on a line of its own. Use these three headings, each with at least one concrete line about this session:
+- **What went well**
+- **What we learned**: what to do differently. A claim this session made and then withdrew is named here; if there was none, leave it out.
+- **What was missing**: what was not done, and who does it next.
+
+If a heading truly has nothing, say so and give the reason. Naming the session note is not a retrospective: the lines themselves must be in the message. This option files no lesson and no issue.
+
+#### `--observations`
+Save what this session noticed that the commit and the summary would not otherwise keep: a surprise, a defect seen and left unfixed, a fact learned about a tool or a data source, an open question.
+- Write them as a numbered list, each with its evidence, under `## Observations` in the session note. Commit the file with the close; if Git refuses it, say in the closing message that it is saved but not committed.
+- In the closing message write `Observations (N), saved in <path>:` and then up to three of the most useful, one line each.
+- If there is nothing, write `Observations: none` and the reason on the same line.
+- This option files no issue and publishes nothing.
+
+#### Where these go in the closing message
+The retrospective and the observations come after the list of fields. Then `CRITICAL:` when there is one, then `Resume:` and the exit line, which stay last. If your folder prescribes a form for replies, keep these parts and write them in that form.
+
+#### An option this text does not define
+Say in the closing message, in one line, that it was not recognised and was not acted on, naming it as typed with any value that follows it (`--budget=30`, `--only retro`). Do not guess at it, correct a misspelling, accept an abbreviation, or drop it silently; carry on with the full close and the options defined here.
+
 ### Phase 1: Pre-Close Triage (R-CLOSE-001 through R-CLOSE-007)
 
 **Before running wind-down**, scan session context for remaining low-effort work.
@@ -71,6 +113,7 @@ This consumes **1 permission prompt** for all of Phase 2. `--force` bypasses the
 The only Bash calls allowed are:
 1. `python3 scripts/wind_down.py --force [&& python3 scripts/record_invocation.py aget-close-session]` (Phase 2, single combined call)
 2. `git add ... && git commit ...` (Phase 3, single combined call)
+3. `date`, in a call of its own, only where `--time-box` asks for a clock reading (see Options on the line)
 
 Everything else MUST use dedicated tools:
 - File discovery → Glob (not `git status`, not `ls`)
@@ -84,9 +127,9 @@ Everything else MUST use dedicated tools:
 
 Enrich the session note created by wind_down.py:
 
-1. **Read** the stub created by wind_down.py
+1. **Read** the stub created by wind_down.py; if it created none (it does so only when work is pending), write the note in `sessions/`
 2. **Overwrite** with enriched content:
-   - Add `theme:` and `closed_by: aget-close-session/1.0.0` to YAML frontmatter (R-CLOSE-008, R-CLOSE-011)
+   - Add `theme:` and `closed_by: aget-close-session/1.1.0` to YAML frontmatter (R-CLOSE-008, R-CLOSE-011)
    - Add session summary, objectives, key decisions, artifacts created
    - Add retrospective (What Went Well, What We Learned, What Was Missing)
    - Add `## Session Friction` section with table classifying events as avoidable/structural/operational (R-CLOSE-017, R-CLOSE-018). If zero friction events, write `None observed.` (R-CLOSE-019)
@@ -134,7 +177,7 @@ date: YYYY-MM-DD
 aget_version: "X.Y.Z"
 agent_name: "agent-name"
 theme: "DESCRIPTIVE SESSION THEME"
-closed_by: aget-close-session/1.0.0
+closed_by: aget-close-session/1.1.0
 status: completed
 ---
 ```
@@ -193,9 +236,10 @@ Expected prompts: wind_down.py (1) + git commit (1) = 2.
 | Version | Date | Changes |
 |---------|------|---------|
 | 1.0.0 | 2026-04-10 | Initial creation. Composition architecture (orchestrates wind-down). 3 phases: pre-close triage, wind-down delegation, session enrichment. Governed by CAP-SESSION-013. Cross-fleet evidence from a downstream fleet, v1.0-v1.3 (8 sessions, 0.50→0.74). |
+| 1.1.0 | 2026-12-27 | Options on the line: one fixed meaning for `--time-box M`, `--retro`, `--observations`, and for an option this text does not define. `after` an event that is not the session's own holds the close open. A `date` call of its own is allowed for `--time-box`, and the note is written when wind-down made none. No other instruction changed. |
 
 ---
 
-*aget-close-session v1.0.0*
+*aget-close-session v1.1.0*
 *Category: Lifecycle*
 *Architecture: Composition (orchestrates /aget-wind-down)*
