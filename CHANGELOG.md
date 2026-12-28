@@ -11,11 +11,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.40.2**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.41.0**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.41.0] - 2026-12-28
+
+You can close a session with one line whose options have one meaning. Previous release: v3.40.2. Supported routes: v3.39.0, v3.39.1, v3.40.0, v3.40.1 and v3.40.2 to v3.41.0, each in one kit run.
+
+### Changed
+
+- **The options of the closing line have one meaning.** `/aget-close-session` (now 1.1.0, in the core and all 13 templates) defines `--time-box M`, `--retro`, `--observations`, an option it does not know, and a line that begins with `after`.
+- The close may call `date` on its own for a time box, and writes the session note when wind-down made none.
+
+### Fixed
+
+- The migration kit's launch plan names the files that a names-only file reaches through another file (`scripts/migration_kit/prepare_launch.py`).
+- `specs/AGET_FRICTION_SPEC.md` 1.1.1: the maintainers' private lesson numbers are removed; no requirement changed.
+- One passage of `sops/SOP_release_process.md` is reworded.
+
+### Added
+
+- A security policy (`SECURITY.md`), and the issue forms warn not to post sensitive data.
+
+For details see [release-notes/v3.41.0.md](release-notes/v3.41.0.md).
 
 ## [3.40.2] - 2026-12-24
 

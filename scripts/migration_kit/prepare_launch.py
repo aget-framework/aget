@@ -701,7 +701,8 @@ def plan_receiver(name, loc, repair=False, merged=()):
         items.append(classify_path(loc, path, source_repo(path, tpl_repo, core), tpl_repo))
     payload = {p for p, w in exp.items() if w == "present"}
     named_only = []
-    for path, src in sorted(closure(payload, tpl_repo, core).items()):
+    needed = closure(payload, tpl_repo, core)
+    for path, src in sorted(needed.items()):
         if path.endswith(".md"):
             # A document named in code is usually an argument, not a dependency (2026-09-27: docs/README.md, passed
             # as a fake path in check_cross_client_hook_controls.py). Recorded, not installed; V3.6 shows a real need.
@@ -710,7 +711,9 @@ def plan_receiver(name, loc, repair=False, merged=()):
         item = classify_path(loc, path, src, tpl_repo, why="import closure")
         item["closure"] = True
         items.append(item)
-    if NAMES_ONLY.keys() & payload:     # a payload that holds a NAMES_ONLY file is the case this guard looks for
+    # The walk visits the payload and what the payload needs. Names come from a NAMES_ONLY file in either set (v3.41; at
+    # v3.40.1 this looked at the payload only and lost the names of a file reached through another one).
+    if NAMES_ONLY.keys() & (payload | needed.keys()):
         named_only += sorted(p for p in closure_named(payload, tpl_repo, core)
                              if p not in {i["path"] for i in items} and p not in exp)   # named, never installed (v3.40.1)
     if repair:

@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.41.0** (2026-12-28) — Minor; verify publication via the annotated tag and GitHub Release object
+
+You can close a session with `/aget-close-session --time-box M --retro --observations`, each option with one written meaning. The migration kit's launch plan no longer loses the names of files reached through another file.
+
 **v3.40.2** (2026-12-24) — Patch; verify publication via the annotated tag and GitHub Release object
 
 Wind-down and sign-off in six templates commit only the files added with `git add`; up to v3.40.1 both committed every file that Git does not ignore, and sign-off sent them. Faults by which the clean-up, installer, organizer, migration and generator scripts deleted or wrote over a person's files are repaired; `release-notes/v3.40.2.md` names the cases that remain.

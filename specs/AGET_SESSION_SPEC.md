@@ -452,7 +452,7 @@ The SYSTEM shall provide a close-session capability that orchestrates wind-down 
 
 **Composition Architecture**: CAP-SESSION-013 EXTENDS CAP-SESSION-004 (Wind-Down Protocol). Wind-down requirements remain in force and are reused via Phase 2 delegation. This pattern (orchestrate-not-rename) prevents the L562 false-positive drift that scaled-rename would cause across 32+ fleet agents.
 
-**Enforcement**: `/aget-close-session` skill v1.0.0; `scripts/wind_down.py` (composition target). Full requirement set (46 sub-requirements) at `planning/artifacts/CAP-SESSION-013_close_session_requirements.md` v0.2.0.
+**Enforcement**: `/aget-close-session` skill v1.1.0; `scripts/wind_down.py` (composition target). Full requirement set (46 sub-requirements) at `planning/artifacts/CAP-SESSION-013_close_session_requirements.md` v0.2.0.
 **Origin**: SP-008 proposal (2026-04-10); pilot-fleet v1.0-v1.3 evidence (8 scored sessions); a second fleet's SP-004.
 **Inherits from REQ**: REQ-CORE-F-004 (KB Net-Positive Sessions) — close-session implements the wind-down delegation that detects KB contributions per the REQ.
 
