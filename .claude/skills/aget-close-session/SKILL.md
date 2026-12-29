@@ -134,6 +134,8 @@ Enrich the session note created by wind_down.py:
    - Add retrospective (What Went Well, What We Learned, What Was Missing)
    - Add `## Session Friction` section with table classifying events as avoidable/structural/operational (R-CLOSE-017, R-CLOSE-018). If zero friction events, write `None observed.` (R-CLOSE-019)
    - Preserve `pending_work` and `health_check` data from the stub
+   - Put each open step as a bullet under a heading named exactly `## Pending Work`; wake-up shows this section
+   - Write the reason beside each decision: a later session cannot ask for it
 3. **Selective commit** (R-CLOSE-032 through R-CLOSE-035):
    - Identify this session's files by reviewing what was created/modified
    - `git add` only this session's files

@@ -11,11 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Items confirmed in-flight for a future release (latest released: **3.41.0**). Per Keep a Changelog 1.1.0 forward-work convention.
+Items confirmed in-flight for a future release (latest released: **3.41.1**). Per Keep a Changelog 1.1.0 forward-work convention.
 
 - Issue-governance spec delta for the `/aget-file-issue` pre-filing probes (skill layer shipped in 3.26.0; formal requirement rides the next spec pass).
 - Template `/aget-file-issue` structural refresh (routing + probe steps to all templates; fleet routing propagation staged per the 3.26.0 rollout decision).
 - **Traceability ratchet**: the test-requirement floor rises +5pp per minor release from the v3.29 measured floor.
+
+## [3.41.1] - 2026-12-29
+
+The next session names the work you left open. Previous release: v3.41.0. Supported routes: v3.39.0, v3.39.1, v3.40.0, v3.40.1, v3.40.2 and v3.41.0 to v3.41.1, each in one kit run.
+
+### Fixed
+
+- Wind down and the close skill ask for open steps as bullets under `## Pending Work`, the heading that wake-up shows, and for the reason beside each decision (`/aget-wind-down`, `/aget-close-session`).
+- Wake-up lists the open goals of `governance/GOALS.md` (`scripts/wake_up.py`; `show_open_goals`).
+- `AGENTS.md` of eleven templates names the heading for open steps, and the developer template's wake-up shows what the newest note leaves open.
+- `sessions/README.md` of six templates calls the section "Pending Work".
+
+For the faults that remain, and what was shown, see [release-notes/v3.41.1.md](release-notes/v3.41.1.md).
 
 ## [3.41.0] - 2026-12-28
 

@@ -1,7 +1,7 @@
 {
-  "aget_version": "3.41.0",
+  "aget_version": "3.41.1",
   "created": "2025-09-21",
-  "updated": "2026-12-28",
+  "updated": "2026-12-29",
   "component": "core",
   "description": "AGET Framework Core - Specifications, templates, and validation",
   "repository": "aget-framework/aget",
@@ -66,7 +66,8 @@
     "v3.39.1 -> v3.40.0: 2026-12-22 (minor: hardening)",
     "v3.40.0 -> v3.40.1: 2026-12-23 (patch: two fixes, no new capability)",
     "v3.40.1 -> v3.40.2: 2026-12-24 (patch: repairs to scripts that sent, overwrote or deleted a person's files)",
-    "v3.40.2 -> v3.41.0: 2026-12-28 (one meaning for the options of the closing line)"
+    "v3.40.2 -> v3.41.0: 2026-12-28 (one meaning for the options of the closing line)",
+    "v3.41.0 -> v3.41.1: 2026-12-29 (the next wake-up names the work left open)"
   ],
   "contents": {
     "specs/": "Canonical specifications (AGET_VERSIONING_CONVENTIONS, etc.)",

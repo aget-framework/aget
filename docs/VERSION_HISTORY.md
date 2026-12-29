@@ -12,6 +12,10 @@ This document records selected AGET Framework releases and historical repository
 
 ## Current Version
 
+**v3.41.1** (2026-12-29) — Patch; verify publication via the annotated tag and GitHub Release object
+
+So that the next session names the work you left open, wind down asks for it under `## Pending Work`, and wake-up shows it and lists the open goals. After finishing a listed step, wind down again, or the next wake-up may still list it.
+
 **v3.41.0** (2026-12-28) — Minor; verify publication via the annotated tag and GitHub Release object
 
 You can close a session with `/aget-close-session --time-box M --retro --observations`, each option with one written meaning. The migration kit's launch plan no longer loses the names of files reached through another file.

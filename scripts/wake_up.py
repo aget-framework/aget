@@ -74,6 +74,7 @@ DEFAULT_CONFIG = {
     'show_structure': False,
     'show_calendar': True,
     'show_pending_work': True,  # gh#1285: surface prior session-note Pending Work
+    'show_open_goals': True,
     'show_release_currency': True,  # gh#1833: release-currency signal (v3.26, C-26-01)
     'release_currency_timeout': 5,  # seconds; fail-soft budget for the network check
 }
@@ -417,6 +418,9 @@ def get_wake_data(agent_path: Path) -> Dict[str, Any]:
             data['version']['aget_version'],
             timeout=data['config'].get('release_currency_timeout', 5))
 
+    if data['config'].get('show_open_goals', True):
+        data['open_goals'] = get_open_goals(agent_path)
+
     # R-BND-001-03 self-attestation (v3.25, gh#1787): when the reliance manifest
     # and its validator are both present, attest conformance at wake-up. Absence
     # is silent (pre-adoption agents; L601 expected lag, not an error).
@@ -436,6 +440,30 @@ def get_wake_data(agent_path: Path) -> Dict[str, Any]:
             data['reliance_attestation'] = {'ok': False, 'summary': f'validator error: {e}'}
 
     return data
+
+
+def get_open_goals(agent_path: Path, most: int = 5) -> list:
+    """Active goals in governance/GOALS.md, as create_goal.py writes them, the one written last first."""
+    path = agent_path / 'governance' / 'GOALS.md'
+    try:
+        if not path.is_file():
+            return []
+        text = path.read_text(errors='replace')
+    except OSError:
+        return ['(governance/GOALS.md could not be read)']
+    goals, title = [], None
+    for line in text.splitlines():
+        if line.startswith('### '):
+            title = line[4:].strip()
+        elif title and line.strip().lower().replace('*', '').startswith('- status:'):
+            words = line.replace('*', '').split(':', 1)[1].split()
+            if words and words[0].strip('.,;:()').lower() == 'active':
+                goals.append(title)
+            title = None
+    goals.reverse()  # create_goal.py appends, so the last in the file is the newest
+    if len(goals) > most:
+        goals = goals[:most] + ['... +%d more' % (len(goals) - most)]
+    return goals
 
 
 def call_extension_hook(agent_path: Path, data: Dict[str, Any],
@@ -574,6 +602,11 @@ def format_human_output(data: Dict[str, Any]) -> str:
     if ra:
         mark = "OK" if ra.get('ok') else "ATTENTION"
         lines.append(f"Reliance self-attestation: {mark} — {ra.get('summary', '')}")
+        lines.append("")
+
+    if data.get('open_goals'):
+        lines.append("Open goals (governance/GOALS.md):")
+        lines.extend(f"  - {goal}" for goal in data['open_goals'])
         lines.append("")
 
     # Extension output (from hook)

@@ -37,6 +37,8 @@ When this skill is invoked:
    - Use YAML frontmatter with Session Metadata Standard v1.0 fields (date, duration_minutes, objectives, outcomes)
    - Include optional fields: learnings, commits, files_changed, pain_points, next_steps
    - Add session body sections: Objectives, Deliverables, Outcomes, Lessons, Blockers, Files Changed
+   - Put each open step, with what the next session needs to do it, as a bullet under a heading named exactly `## Pending Work` (the person's own open steps count too: name them as theirs; this session's own work that is not committed is an open step; write `None.` only when nothing is open, yours or theirs); wake-up shows this section
+   - Write the reason beside each decision of the session: a later session cannot ask for it
    - Capture wind-down state in the file: sanity result, pending work, git diff stats
    - Reference schema: `.aget/schemas/session_metadata_v1.0.yaml`
    - Reference exemplar: `sessions/SESSION_2025-12-03_kb_enhancement.md`
