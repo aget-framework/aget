@@ -9,7 +9,7 @@
 
 Your CLI agents lose context between sessions. Knowledge resets daily. Agents in the same fleet can't learn from each other. You have no confidence that what worked yesterday still works today.
 
-AGET fixes this. It gives your agents persistent knowledge, shared memory, fleet coordination, and human-supervised governance. Your agents accumulate domain expertise that compounds across sessions.
+AGET helps with this. It gives your agents persistent knowledge, shared memory, fleet coordination, and human-supervised governance. What an agent records goes into plain files that you can read and correct, so that a later session can use it. Whether those records are right is for you to judge.
 
 **New to AGET?** Listen to the [audio introduction](https://youtu.be/zLSFeT9TF8E) — a narrated walkthrough of session rhythm, key skills, and fleet creation.
 
@@ -60,7 +60,7 @@ See [GETTING_STARTED.md](GETTING_STARTED.md) for archetype selection and setup g
 
 ## Key Features
 
-- **Persistent Knowledge**: Agents accumulate expertise across sessions ([L-docs](https://github.com/aget-framework/aget/tree/main/docs))
+- **Persistent Knowledge**: What an agent records stays in plain files for later sessions ([L-docs](https://github.com/aget-framework/aget/tree/main/docs))
 - **Shared Memory**: KB as collaboration substrate, not hidden AI state
 - **Requirements-Driven**: Human-level requirements ground testable specifications ([requirements/](https://github.com/aget-framework/aget/tree/main/requirements))
 - **Gate Discipline**: Explicit decision points with human approval ([GOVERNANCE_PRINCIPLES](https://github.com/aget-framework/aget/blob/main/governance/GOVERNANCE_PRINCIPLES.md))
