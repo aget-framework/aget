@@ -179,7 +179,7 @@ python3 -m pytest tests/ -v
 
 Open Claude Code (or your CLI tool) from this same window and say: "wake up".
 
-No supervisor needed. The agent accumulates knowledge independently across sessions.
+No supervisor needed. The agent's notes stay in its folder from one session to the next.
 
 ### MVF-1: Supervisor + One Worker (1 hour)
 
